@@ -1367,6 +1367,12 @@ textarea.form-input {
 
 /* ── Customer "available from" ────────────────────────────── */
 .avail-chip { display: inline-block; font-size: 11px; font-weight: 700; color: #8A4B00; background: #FFE9CC; border: 1px solid #F5C98B; border-radius: 999px; padding: 1px 8px; margin-top: 3px; white-space: nowrap; }
+.avail-tag { display: inline-flex; align-items: center; gap: 4px; font-family: inherit; font-size: 11px; font-weight: 700; line-height: 1.3; border-radius: 999px; padding: 3px 9px; margin-top: 4px; white-space: nowrap; cursor: pointer; color: var(--grey-400); background: var(--white); border: 1px dashed var(--grey-300); }
+.avail-tag svg { width: 12px; height: 12px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.avail-tag.set { color: #8A4B00; background: #FFE9CC; border: 1px solid #F5C98B; }
+.assign-card .assign-time-input.early { border-color: #B3261E; color: #B3261E; }
+.sa-remove { display: block; width: 100%; margin-top: 10px; padding: 8px; background: none; border: none; font-family: inherit; font-size: 13px; font-weight: 600; color: #B3261E; cursor: pointer; }
+.sa-remove.hidden { display: none; }
 .form-hint { font-size: 12px; color: var(--grey-500); margin-top: 6px; line-height: 1.45; }
 
 /* ── Modal ───────────────────────────────────────────────── */
@@ -2479,6 +2485,24 @@ textarea.form-input {
   </div>
 </div>
 
+<!-- Route planning: the time a customer is free from -->
+<div class="modal-overlay hidden" id="stop-avail-modal" onclick="if(event.target===this)closeStopAvail()">
+  <div class="modal">
+    <h3>Customer free from</h3>
+    <p class="text-sm text-grey" id="sa-customer" style="margin-bottom:12px;"></p>
+    <div class="form-group">
+      <label class="form-label" for="sa-time">Do not arrive before</label>
+      <input type="time" class="form-input" id="sa-time" oninput="onStopAvailInput()" onchange="onStopAvailInput()">
+      <div class="form-hint" id="sa-hint"></div>
+    </div>
+    <div class="btn-row">
+      <button class="btn-secondary" onclick="closeStopAvail()">Cancel</button>
+      <button class="btn-primary gold" onclick="saveStopAvail()" style="flex:2;">Save</button>
+    </div>
+    <button type="button" id="sa-remove" class="sa-remove hidden" onclick="saveStopAvail('')">Remove the time limit</button>
+  </div>
+</div>
+
 <!-- Confirm Receipt Modal -->
 <div class="modal-overlay hidden" id="confirm-receipt-modal" onclick="if(event.target===this)document.getElementById('confirm-receipt-modal').classList.add('hidden')">
   <div class="modal" style="max-width:380px;">
@@ -2643,7 +2667,7 @@ const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzrdWc8I7v6OKdR
 // new deploys never arrive on their own. The app polls GitHub Pages for a
 // newer build and offers a one-tap refresh (never auto-reloads, so an
 // in-progress collection is never lost).
-const APP_VERSION = '2026-11-30.1';
+const APP_VERSION = '2026-11-30.2';
 
 function showUpdateBanner() {
   if (document.getElementById('update-banner')) return;
@@ -2901,6 +2925,9 @@ function loadDatePickups() {
   document.getElementById('route-summary-title').textContent = dateLabel;
   document.getElementById('route-summary-count').textContent = routeDatePickups.length + ' stops';
   refreshRouteForms();
+  renderRouteSummaryNames();
+}
+function renderRouteSummaryNames() {
   document.getElementById('route-summary-names').innerHTML = routeDatePickups.map((b, i) =>
     `${i + 1}. ${esc(b.name)} <span style="color:var(--grey-300);">${b.time ? formatTime(b.time) : 'no time'}</span>${b.availableFrom ? ` <span style="color:#8A4B00;font-weight:600;">(from ${formatTime(b.availableFrom)})</span>` : ''}`
   ).join('<br>');
@@ -3185,6 +3212,129 @@ function clearAvail(px) {
   onAvailChange(px);
 }
 function availChip(b) { return b && b.availableFrom ? `<span class="avail-chip">From ${formatTime(b.availableFrom)}</span>` : ''; }
+
+/* Route planning: the "free from" tag on each stop card. Tapping it sets the
+   earliest time that customer can be visited, saved to the booking (and the
+   sheet) exactly like "Available from" on Edit; Auto Plan never arrives
+   before it, and a time from 12:00 makes it an afternoon stop. */
+const CLOCK_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
+function availTag(b) {
+  const set = !!b.availableFrom;
+  const label = set ? 'From ' + formatTime(b.availableFrom) : 'Free from?';
+  const aria = set ? esc(b.name) + ' is free from ' + formatTime(b.availableFrom) + '. Tap to change' : 'Set the time ' + esc(b.name) + ' is free from';
+  return `<button type="button" class="avail-tag${set ? ' set' : ''}" onclick="openStopAvail('${esc(b.id)}')" aria-label="${aria}">${CLOCK_SVG}${label}</button>`;
+}
+// An arrival time before the customer is free shows red until it is re-planned
+function flagEarly(el) {
+  const b = assignList.find(x => x.id === el.dataset.id);
+  const early = !!(b && b.availableFrom && el.value && el.value < b.availableFrom);
+  el.classList.toggle('early', early);
+  el.title = early ? 'Before ' + b.name + ' is free (' + formatTime(b.availableFrom) + ')' : '';
+}
+let stopAvailId = null;
+function openStopAvail(id) {
+  const b = assignList.find(x => x.id === id) || findBooking(id);
+  if (!b) { toast('Booking not found'); return; }
+  stopAvailId = id;
+  document.getElementById('sa-customer').textContent = b.name + ', booked for the ' + (b.time && b.time >= '12:00' ? 'afternoon (12pm to 4pm)' : 'morning (9am to 12pm)');
+  document.getElementById('sa-time').value = b.availableFrom || '';
+  document.getElementById('sa-remove').classList.toggle('hidden', !b.availableFrom);
+  onStopAvailInput();
+  document.getElementById('stop-avail-modal').classList.remove('hidden');
+}
+function closeStopAvail() {
+  document.getElementById('stop-avail-modal').classList.add('hidden');
+  stopAvailId = null;
+}
+function onStopAvailInput() {
+  const b = assignList.find(x => x.id === stopAvailId) || findBooking(stopAvailId);
+  const v = document.getElementById('sa-time').value;
+  const bookedPm = !!(b && b.time && b.time >= '12:00');
+  let note = 'No limit: Auto Plan can arrive any time in the slot.';
+  if (v) {
+    note = 'Auto Plan will not arrive before ' + formatTime(v) + '.';
+    if (v >= '12:00' && !bookedPm) note += ' This makes it an afternoon stop.';
+    else if (v < '12:00' && !bookedPm && b && slotOf(b) === 'pm') note += ' This puts it back in the morning.';
+    if (v >= '16:00') note += ' That is after the afternoon slot ends at 4pm.';
+  }
+  document.getElementById('sa-hint').textContent = note;
+}
+async function saveStopAvail(forced) {
+  const id = stopAvailId;
+  if (!id) return;
+  const value = forced != null ? forced : (document.getElementById('sa-time').value || '');
+  closeStopAvail();
+  const shown = assignList.find(x => x.id === id);
+  const booking = findBooking(id) || shown;
+  if (!booking) { toast('Booking not found'); return; }
+  const before = (shown || booking).availableFrom || '';
+  if (value === before) return;
+  const wasSlot = slotOf(shown || booking);
+  const nowSlot = slotOf(Object.assign({}, shown || booking, { availableFrom: value }));
+
+  // Everywhere the app holds this booking: storage, the day's list, the planning list
+  const each = fn => {
+    const list = getBookings(), i = list.findIndex(x => x.id === id);
+    if (i !== -1) { fn(list[i]); saveBookings(list); }
+    const filtered = safeParse('sr_filtered_bookings', []), f = filtered.findIndex(x => x.id === id);
+    if (f !== -1) { fn(filtered[f]); safeStore.setItem('sr_filtered_bookings', JSON.stringify(filtered)); }
+    new Set(assignList.concat(routeDatePickups).filter(x => x.id === id)).forEach(fn);
+  };
+  const redraw = () => {
+    const pg = document.querySelector('.page.active');
+    if (pg && pg.id === 'page-assign') renderAssignList();
+    renderPickups();
+    renderRouteSummaryNames();
+  };
+  // While the time is on its way to the sheet, a sync keeps the phone's time
+  // for this one field (see the sheet sync); everything else comes from the sheet
+  const toSheet = !!(booking.row && SYNC_ENABLED);
+  each(x => { x.availableFrom = value; if (toSheet) x.availPending = Date.now(); else delete x.availPending; });
+
+  // A stop that changes between morning and afternoon leaves its pin behind
+  let unpinned = false;
+  if (nowSlot !== wasSlot) {
+    const pins = getPins();
+    if (pins[id]) { delete pins[id]; savePins(pins); unpinned = true; }
+  }
+  redraw();
+  const moved = nowSlot === wasSlot ? '' : nowSlot === 'pm' ? ', now an afternoon stop' : ', back in the morning';
+  toast(value ? 'Free from ' + formatTime(value) + moved + (unpinned ? ' (pin removed)' : '') + '. Tap Auto Plan to plan around it'
+              : 'Time limit removed' + moved + '. Tap Auto Plan to re-plan');
+
+  if (!toSheet) {
+    // Not in the sheet yet: its waiting save carries the new time
+    const q = getFailedQueue(), nm = String(booking.name || '').trim().toLowerCase();
+    let changed = false;
+    q.forEach(it => {
+      if (it.body && it.body.action === 'addBooking' && it.body.date === booking.date && String(it.body.name || '').trim().toLowerCase() === nm) {
+        it.body.availableFrom = value; changed = true;
+      }
+    });
+    if (changed) saveFailedQueue(q);
+    return;
+  }
+  // Only the time is sent: the sheet leaves every field it is not sent alone
+  const body = { action: 'updateBookingDetails', row: booking.row, availableFrom: value };
+  try {
+    const resp = await apiPost(body);
+    const data = await resp.json();
+    if (data.error === 'Unknown action') {
+      enqueueFailedWrite(body);
+    } else if (data.error) {
+      // The sheet refused it: put the old time back (unless it was changed again since)
+      each(x => { if ((x.availableFrom || '') === value) { x.availableFrom = before; delete x.availPending; } });
+      redraw();
+      toast('Could not save the time to the sheet: ' + data.error);
+    } else {
+      each(x => { if ((x.availableFrom || '') === value) delete x.availPending; });
+    }
+  } catch (err) {
+    console.error('Free-from save error:', err);
+    enqueueFailedWrite(body);
+    toast('Time saved on this phone. It reaches the sheet when the connection is back');
+  }
+}
 function slotSort(list) { return list.filter(b => slotOf(b) === 'am').concat(list.filter(b => slotOf(b) === 'pm')); }
 function mapsAddr(b) {
   let addr = String(b.address || '').replace(/\n/g, ' ').replace(/\s+/g, ' ').trim();
@@ -3497,6 +3647,7 @@ async function autoPlanForDate(opts) {
     renderAssignList();
     const etaOf = new Map(plan.map(p => [p.b.id, p.eta]));
     assignList.forEach((b, i) => { const inp = document.getElementById('assign-time-' + i); if (inp && etaOf.has(b.id)) inp.value = etaOf.get(b.id); });
+    document.querySelectorAll('#assign-list .assign-time-input').forEach(flagEarly);
     renderAutoPlanPanel();
     showPage('assign');
   } catch (err) {
@@ -3674,10 +3825,10 @@ function renderAssignList() {
       <div class="assign-grip" aria-hidden="true"><svg viewBox="0 0 14 20"><circle cx="4" cy="4" r="1.6"/><circle cx="10" cy="4" r="1.6"/><circle cx="4" cy="10" r="1.6"/><circle cx="10" cy="10" r="1.6"/><circle cx="4" cy="16" r="1.6"/><circle cx="10" cy="16" r="1.6"/></svg></div>
       <div class="order-num">${k + 1}</div>
       <div class="assign-info">
-        <div class="assign-name">${esc(b.name)}</div>${availChip(b)}
+        <div class="assign-name">${esc(b.name)}</div>${availTag(b)}
         <div class="assign-address">${esc(shortAddr)}</div>
       </div>
-      <input type="time" class="assign-time-input" id="assign-time-${assignList.indexOf(b)}" data-id="${esc(b.id)}" value="${t}">
+      <input type="time" class="assign-time-input" id="assign-time-${assignList.indexOf(b)}" data-id="${esc(b.id)}" value="${t}" oninput="flagEarly(this)">
       <button type="button" class="pin-btn" onclick="togglePin('${esc(b.id)}')" aria-pressed="${on}" aria-label="${on ? 'Unpin' : 'Pin'} ${esc(b.name)} at stop ${k + 1}" title="${on ? 'Pinned at stop ' + (k + 1) + '. Tap to unpin' : 'Pin at stop ' + (k + 1)}"><svg viewBox="0 0 24 24"><path d="M12 17v5"/><path d="M9 3h6l-1 7 4 4v3H6v-3l4-4z"/></svg></button>
     </div>`;
     }).join('');
@@ -3687,6 +3838,7 @@ function renderAssignList() {
       </div>
       <div class="assign-slot-list">${cards}</div>`;
   }).join('');
+  container.querySelectorAll('.assign-time-input').forEach(flagEarly);
   if (window.Sortable) container.querySelectorAll('.assign-slot-list').forEach(el => assignSortables.push(Sortable.create(el, {
     animation: 150, delay: 150, delayOnTouchOnly: true, touchStartThreshold: 5, forceFallback: true, fallbackTolerance: 3,
     filter: 'input,button,a', preventOnFilter: false,
@@ -3699,7 +3851,7 @@ function renderAssignList() {
       <button type="button" class="plan" onclick="replanWithSettings()">${n ? 'Auto Plan around ' + n + ' pinned' : 'Auto Plan'}</button>
       <button type="button" class="keep" onclick="autoPlanForDate({ keepOrder: true })">Update times for this order</button>
     </div>
-    <div class="assign-hint">${window.Sortable ? 'Hold a card and drag it to change the order.' : 'Dragging could not load. Check your connection and reopen the app.'} Tap the pin to keep a customer at that stop number; Auto Plan arranges the rest around them.${n ? ' <button type="button" onclick="clearPins()">Clear pins</button>' : ''}</div>`;
+    <div class="assign-hint">${window.Sortable ? 'Hold a card and drag it to change the order.' : 'Dragging could not load. Check your connection and reopen the app.'} Tap the pin to keep a customer at that stop number, and the clock tag to set the time they are free from; Auto Plan arranges the rest around them.${n ? ' <button type="button" onclick="clearPins()">Clear pins</button>' : ''}</div>`;
   scheduleTripEstimate();
 }
 
@@ -4140,6 +4292,19 @@ async function syncFromSheet(status) {
             && String(sheetVersion.availableFrom || '') === String(local.availableFrom || '');
           if (caughtUp) delete local.editPending;
           else { editedCarry.push(local); editedIds.add(sid); }
+        });
+
+        // A "free from" time changed on the planning screen and still on its
+        // way to the sheet: the sheet copy keeps the phone's time for that one
+        // field until the sheet shows it (or two days pass); everything else
+        // comes from the sheet as usual
+        localBookings.filter(b => b.availPending).forEach(local => {
+          if (Date.now() - Number(local.availPending) > 2 * 86400000) return;
+          const sid = sheetIdOf(local);
+          const sv = sid ? sheetBookings.find(x => x.id === sid) : null;
+          if (!sv || String(sv.availableFrom || '') === String(local.availableFrom || '')) return;
+          sv.availableFrom = local.availableFrom || '';
+          sv.availPending = local.availPending;
         });
 
         // Filter out stale sheet entries for bookings with a pending local override
