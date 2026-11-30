@@ -1363,6 +1363,7 @@ textarea.form-input {
 .rs-other { display: block; width: 100%; margin-top: 6px; }
 .rs-other.hidden { display: none; }
 .rs-hint { font-size: 11px; color: var(--grey-500); margin-top: 4px; }
+.rs-here.err { color: #B3261E; }
 
 /* ── Customer "available from" ────────────────────────────── */
 .avail-chip { display: inline-block; font-size: 11px; font-weight: 700; color: #8A4B00; background: #FFE9CC; border: 1px solid #F5C98B; border-radius: 999px; padding: 1px 8px; margin-top: 3px; white-space: nowrap; }
@@ -1948,8 +1949,8 @@ textarea.form-input {
       </div>
 
       <div class="wa-ask-grid">
-        <button type="button" class="wa-ask" onclick="waBookingMessage('confirm')">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="white"><path d="M12 2a10 10 0 00-8.6 15.1L2 22l5-1.3A10 10 0 1012 2zm5.3 14.1c-.2.6-1.3 1.2-1.8 1.3-.5.1-1 .1-1.7-.1-.4-.1-.9-.3-1.5-.6-2.7-1.2-4.4-3.9-4.6-4.1-.1-.2-1.1-1.5-1.1-2.8s.7-2 .9-2.3c.2-.3.5-.3.7-.3h.5c.2 0 .4 0 .6.5l.8 2c.1.2.1.3 0 .5l-.3.5-.4.4c-.1.1-.3.3-.1.6.2.3.7 1.2 1.6 1.9 1.1.9 2 1.2 2.3 1.4.3.1.5.1.6-.1l.9-1.1c.2-.3.4-.2.6-.1l1.9.9c.3.1.5.2.5.3.1.2.1.7-.1 1.3z"/></svg> Send confirmation
+        <button type="button" class="wa-ask" onclick="sendConfirmationAndSave()">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="white"><path d="M12 2a10 10 0 00-8.6 15.1L2 22l5-1.3A10 10 0 1012 2zm5.3 14.1c-.2.6-1.3 1.2-1.8 1.3-.5.1-1 .1-1.7-.1-.4-.1-.9-.3-1.5-.6-2.7-1.2-4.4-3.9-4.6-4.1-.1-.2-1.1-1.5-1.1-2.8s.7-2 .9-2.3c.2-.3.5-.3.7-.3h.5c.2 0 .4 0 .6.5l.8 2c.1.2.1.3 0 .5l-.3.5-.4.4c-.1.1-.3.3-.1.6.2.3.7 1.2 1.6 1.9 1.1.9 2 1.2 2.3 1.4.3.1.5.1.6-.1l.9-1.1c.2-.3.4-.2.6-.1l1.9.9c.3.1.5.2.5.3.1.2.1.7-.1 1.3z"/></svg> Save &amp; send confirmation
         </button>
         <button type="button" class="wa-ask" onclick="openBookingRescheduleAsk()">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="white"><path d="M12 2a10 10 0 00-8.6 15.1L2 22l5-1.3A10 10 0 1012 2zm5.3 14.1c-.2.6-1.3 1.2-1.8 1.3-.5.1-1 .1-1.7-.1-.4-.1-.9-.3-1.5-.6-2.7-1.2-4.4-3.9-4.6-4.1-.1-.2-1.1-1.5-1.1-2.8s.7-2 .9-2.3c.2-.3.5-.3.7-.3h.5c.2 0 .4 0 .6.5l.8 2c.1.2.1.3 0 .5l-.3.5-.4.4c-.1.1-.3.3-.1.6.2.3.7 1.2 1.6 1.9 1.1.9 2 1.2 2.3 1.4.3.1.5.1.6-.1l.9-1.1c.2-.3.4-.2.6-.1l1.9.9c.3.1.5.2.5.3.1.2.1.7-.1 1.3z"/></svg> Ask for reschedule
@@ -1962,7 +1963,6 @@ textarea.form-input {
         </button>
       </div>
 
-      <button class="btn-primary mt-16" onclick="guardSave(saveBooking)">Save Booking</button>
     </div>
 
     <!-- ═══ HISTORY PAGE ═══ -->
@@ -2643,7 +2643,7 @@ const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzrdWc8I7v6OKdR
 // new deploys never arrive on their own. The app polls GitHub Pages for a
 // newer build and offers a one-tap refresh (never auto-reloads, so an
 // in-progress collection is never lost).
-const APP_VERSION = '2026-11-28.1';
+const APP_VERSION = '2026-11-30.1';
 
 function showUpdateBanner() {
   if (document.getElementById('update-banner')) return;
@@ -2741,9 +2741,35 @@ function enqueueFailedWrite(bodyObj) {
   q.push({ body: bodyObj, ts: Date.now() });
   saveFailedQueue(q);
 }
+// The sheet row of a new booking the sheet already has (same day, same name
+// or same phone number), or null. Throws when the sheet cannot be reached.
+async function bookingAlreadyInSheet(b) {
+  if (!b || !b.date) return null;
+  const day = encodeURIComponent(b.date);
+  const list = await fetchBookingsPaged('action=getBookings&status=all&from=' + day + '&to=' + day);
+  const name = String(b.name || '').trim().toLowerCase();
+  const tail = String(b.phone || '').replace(/\D/g, '').slice(-8);
+  const hit = list.find(x => x.date === b.date && (
+    String(x.name || '').trim().toLowerCase() === name ||
+    (tail.length === 8 && String(x.phone || '').replace(/\D/g, '').slice(-8) === tail)));
+  return hit ? (hit.row || true) : null;
+}
+// Tie a booking made in the app to its sheet row, so completing it later
+// updates that row instead of adding a second one
+function linkLocalBooking(b, row) {
+  if (!b || !row || row === true) return;
+  const list = getBookings();
+  const name = String(b.name || '').trim().toLowerCase();
+  const local = list.find(x => !x.row && String(x.id || '').startsWith('b_') && x.date === b.date
+    && String(x.name || '').trim().toLowerCase() === name);
+  if (local) { local.row = row; saveBookings(list); }
+}
+let _retryingWrites = false;
 async function retryFailedWrites() {
+  if (_retryingWrites) return;   // one run at a time, or a write could go out twice
   const q = getFailedQueue();
   if (q.length === 0) return;
+  _retryingWrites = true;
   const remaining = [];
   // Only these known deterministic backend rejections can never succeed on
   // retry. Everything else (Unauthorized, Unknown action, transient Apps
@@ -2751,6 +2777,12 @@ async function retryFailedWrites() {
   const PERMANENT_REJECTION = /^(Invalid row|Invalid status|Missing time|Missing newDate|Missing required fields|Booking already completed|Row is (Cancelled|Duplicate)|Invalid shift|Invalid batch id|Invalid paid date|No shifts selected)/;
   for (const item of q) {
     try {
+      // A new booking whose first save was cut off (the phone switched to
+      // WhatsApp mid-save, say) may have reached the sheet anyway: look first
+      if (item.body && item.body.action === 'addBooking') {
+        const row = await bookingAlreadyInSheet(item.body);
+        if (row) { linkLocalBooking(item.body, row); continue; }
+      }
       const resp = await apiPost(item.body);
       const data = await resp.json();
       if (data.error && PERMANENT_REJECTION.test(data.error)) {
@@ -2759,13 +2791,21 @@ async function retryFailedWrites() {
         toast((item.body && item.body.action ? item.body.action : 'Write') + ' not synced: ' + data.error);
       } else if (data.error) {
         remaining.push(item);
+      } else if (item.body && item.body.action === 'addBooking') {
+        linkLocalBooking(item.body, data.row);
       }
       // success: item drained
     } catch {
       remaining.push(item);
     }
   }
-  saveFailedQueue(remaining);
+  // Write back what is left: keep anything queued while this run was going,
+  // and leave out anything removed meanwhile (a cancelled booking's save)
+  const idOf = it => it.ts + '|' + JSON.stringify(it.body);
+  const nowQ = getFailedQueue();
+  const nowIds = new Set(nowQ.map(idOf)), ranIds = new Set(q.map(idOf));
+  saveFailedQueue(remaining.filter(it => nowIds.has(idOf(it))).concat(nowQ.filter(it => !ranIds.has(idOf(it)))));
+  _retryingWrites = false;
   if (remaining.length > 0) {
     toast(remaining.length + ' write(s) still pending sync');
   } else if (q.length > 0) {
@@ -2874,8 +2914,10 @@ function planRouteForDate() {
 
   const stops = slotSort(routeDatePickups).map(mapsAddr);
 
+  const set = autoPlanSettings();
   const origin = encodeURIComponent(autoPlanStartAddress());
-  const url = 'https://www.google.com/maps/dir/' + origin + '/' + stops.join('/') + '/' + origin;
+  const back = set.start === 'here' ? encodeURIComponent(placeAddr(set.pmEnd, set.pmEndOther)) : origin;
+  const url = 'https://www.google.com/maps/dir/' + origin + '/' + stops.join('/') + '/' + back;
   window.open(url, '_blank');
 }
 
@@ -2907,12 +2949,74 @@ const AUTOPLAN_STARTS = {
   unit: { label: 'ShredRite unit (66 Tannery Lane)', addr: '66 Tannery Lane Singapore 347805', ll: [1.326602096665494, 103.8775100317152] }
 };
 const TRAFFIC_PAD = 1.25;                                    // free-flow times run short
+
+// "Current location": where the phone is when the route is planned. Read from
+// the phone's GPS when it is picked and again whenever a plan needs it (a
+// reading is reused for two minutes). A route can start here but never end
+// here: a route set to come back to its start goes back Home instead.
+const HERE_LABEL = 'Current location';
+let hereFix = null, herePending = null, hereError = '';
+function locateHere(maxAgeMs) {
+  const maxAge = maxAgeMs == null ? 120000 : maxAgeMs;
+  if (hereFix && Date.now() - hereFix.at < maxAge) return Promise.resolve(hereFix);
+  if (herePending) return herePending;
+  if (!navigator.geolocation) {
+    hereError = 'This phone cannot share its location with the app. Pick another start';
+    showHereStatus();
+    return Promise.reject(new Error(hereError));
+  }
+  herePending = new Promise((resolve, reject) => {
+    navigator.geolocation.getCurrentPosition(pos => {
+      const ll = [pos.coords.latitude, pos.coords.longitude];
+      if (!(ll[0] > 1.15 && ll[0] < 1.48 && ll[1] > 103.59 && ll[1] < 104.1)) {
+        reject(new Error('Your current location does not look like it is in Singapore. Pick another start'));
+        return;
+      }
+      resolve({ ll, acc: Math.round(pos.coords.accuracy || 0), at: Date.now() });
+    }, err => {
+      reject(new Error(err && err.code === 1
+        ? 'Location is not allowed for this app. Allow it in your phone settings, or pick another start'
+        : err && err.code === 3 ? 'Finding your location took too long. Try again, or pick another start'
+        : 'Could not find your location. Try again, or pick another start'));
+    }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 30000 });
+  }).then(fix => { hereFix = fix; hereError = ''; return fix; },
+          e => { hereError = e.message; throw e; })
+    .finally(() => {
+      herePending = null;
+      showHereStatus();
+      // The assign page's Maps links start from the new reading
+      const pg = document.querySelector('.page.active');
+      if (pg && pg.id === 'page-assign') updateSlotLinks();
+    });
+  showHereStatus();
+  return herePending;
+}
+function hereStatusText() {
+  if (herePending) return 'Finding your location...';
+  if (hereError) return hereError;
+  if (hereFix) return 'Found, to about ' + Math.max(5, hereFix.acc) + ' m. Read again each time you plan.';
+  return 'Your location is read when you plan the route.';
+}
+function showHereStatus() {
+  document.querySelectorAll('.rs-here').forEach(el => {
+    el.textContent = hereStatusText();
+    el.classList.toggle('err', !!hereError && !herePending);
+  });
+}
+// Read the location now if a start is set to it and there is no recent reading
+function kickHere() {
+  const s = autoPlanSettings();
+  if (s.start !== 'here' && s.pmStart !== 'here') return;
+  if (herePending || (hereFix && Date.now() - hereFix.at < 120000)) return;
+  locateHere().catch(() => {});   // shown under the setting; Auto Plan reports it too
+}
 let autoPlanLast = null;
 
 function autoPlanSettings() {
   const s = safeParse('sr_autoplan', {});
   const place = (v, dflt, extra) => (AUTOPLAN_STARTS[v] || v === 'other' || (extra || []).includes(v)) ? v : dflt;
-  const start = place(s.start, 'home');
+  const start = place(s.start, 'home', ['here']);
+  const backTo = start === 'here' ? 'home' : start;   // a route never ends at "current location"
   // Until 2026-10-19 there was one switch: carry on from the last morning
   // stop (default) or go back to the start point. It maps onto the morning's end.
   const back = s.pmFrom === 'start';
@@ -2920,11 +3024,11 @@ function autoPlanSettings() {
     perStop: s.perStop != null ? s.perStop : 15,
     // Morning
     start, startOther: s.startOther || '', leave: s.leave || '09:00',
-    amEnd: place(s.amEnd, back ? start : 'carry', ['carry']),
+    amEnd: place(s.amEnd, back ? backTo : 'carry', ['carry']),
     amEndOther: s.amEndOther != null ? s.amEndOther : (back ? s.startOther || '' : ''),
     // Afternoon ('morning' = wherever the morning ends; blank leave = reach the first door at 12:00)
-    pmStart: place(s.pmStart, 'morning', ['morning']), pmStartOther: s.pmStartOther || '',
-    pmEnd: place(s.pmEnd, start), pmEndOther: s.pmEndOther != null ? s.pmEndOther : (start === 'other' ? s.startOther || '' : ''),
+    pmStart: place(s.pmStart, 'morning', ['morning', 'here']), pmStartOther: s.pmStartOther || '',
+    pmEnd: place(s.pmEnd, backTo), pmEndOther: s.pmEndOther != null ? s.pmEndOther : (start === 'other' ? s.startOther || '' : ''),
     pmLeave: /^\d{2}:\d{2}$/.test(s.pmLeave || '') ? s.pmLeave : ''
   };
 }
@@ -2935,15 +3039,20 @@ function saveAutoPlanSettings(patch) {
 /* ── Places a route can start or end at ── */
 function placeAddr(key, other) {
   if (AUTOPLAN_STARTS[key]) return AUTOPLAN_STARTS[key].addr;
+  if (key === 'here') return hereFix && Date.now() - hereFix.at < 30 * 60000 ? hereFix.ll.map(v => v.toFixed(6)).join(',') : '';
   const text = String(other || '').trim();
   if (!text) return HOME_ADDRESS;
   return /singapore/i.test(text) ? text : text + ' Singapore';
 }
 function placeShort(key, other) {
-  return { home: 'Home', unit: 'Unit', carry: 'carry on', morning: 'morning end' }[key] || String(other || '').trim() || 'other address';
+  return { home: 'Home', unit: 'Unit', carry: 'carry on', morning: 'morning end', here: HERE_LABEL }[key] || String(other || '').trim() || 'other address';
 }
 async function resolvePlace(key, other, what) {
   if (AUTOPLAN_STARTS[key]) return AUTOPLAN_STARTS[key];
+  if (key === 'here') {
+    const fix = await locateHere();
+    return { label: 'your current location', addr: fix.ll.join(','), ll: fix.ll };
+  }
   const text = String(other || '').trim();
   if (!text) throw new Error('Type the ' + what + ' address or postal code first');
   const ll = await geocodeStop(text);
@@ -2955,8 +3064,10 @@ async function resolvePlace(key, other, what) {
 function routeEnds(set, hasAm, hasPm) {
   const P = (key, other) => ({ key, other });
   const amStart = P(set.start, set.startOther);
-  // "Carry on" only applies when an afternoon follows; otherwise back to the start
-  const amEnd = set.amEnd === 'carry' ? (hasPm ? null : amStart) : P(set.amEnd, set.amEndOther);
+  // "Carry on" only applies when an afternoon follows; otherwise back to the
+  // start (Home when the start is the current location)
+  const backTo = set.start === 'here' ? P('home', '') : amStart;
+  const amEnd = set.amEnd === 'carry' ? (hasPm ? null : backTo) : P(set.amEnd, set.amEndOther);
   const pmStart = set.pmStart === 'morning' ? (hasAm ? (amEnd || 'lastAm') : amStart) : P(set.pmStart, set.pmStartOther);
   return { amStart, amEnd, pmStart, pmEnd: P(set.pmEnd, set.pmEndOther) };
 }
@@ -2972,6 +3083,7 @@ function placeOptions(kind) {
   const o = [];
   if (kind === 'pmStart') o.push(['morning', 'Where the morning ends']);
   Object.keys(AUTOPLAN_STARTS).forEach(k => o.push([k, AUTOPLAN_STARTS[k].label]));
+  if (kind === 'amStart' || kind === 'pmStart') o.push(['here', HERE_LABEL]);
   o.push(['other', 'Other address...']);
   if (kind === 'amEnd') o.push(['carry', 'Carry on to the afternoon']);
   return o;
@@ -2982,7 +3094,8 @@ function renderRouteSettings(boxId) {
   const set = autoPlanSettings();
   const field = f => `<div class="rs-row"><label for="${boxId}-${f.kind}">${f.label}</label>
       <select id="${boxId}-${f.kind}" onchange="onRouteSetting('${boxId}')">${placeOptions(f.kind).map(([v, l]) => `<option value="${v}" ${set[f.key] === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>
-    <input id="${boxId}-${f.kind}-other" class="rs-other ${set[f.key] === 'other' ? '' : 'hidden'}" placeholder="Postal code or address" value="${stAttr(set[f.other])}" onchange="onRouteSetting('${boxId}')">`;
+    <input id="${boxId}-${f.kind}-other" class="rs-other ${set[f.key] === 'other' ? '' : 'hidden'}" placeholder="Postal code or address" value="${stAttr(set[f.other])}" onchange="onRouteSetting('${boxId}')">
+    ${f.kind === 'amStart' || f.kind === 'pmStart' ? `<div id="${boxId}-${f.kind}-here" class="rs-hint rs-here ${set[f.key] === 'here' ? '' : 'hidden'}"></div>` : ''}`;
   box.innerHTML = `
     <div class="rs-slot am"><div class="rs-title">Morning<em>9am to 12pm</em></div>
       ${field(RS_FIELDS[0])}${field(RS_FIELDS[1])}
@@ -2994,6 +3107,8 @@ function renderRouteSettings(boxId) {
       <div class="rs-hint">Leave the time blank to reach the first afternoon door at 12:00.</div>
     </div>
     <div class="rs-row wide"><label for="${boxId}-perstop">Minutes at each stop</label><input type="number" id="${boxId}-perstop" min="0" step="5" inputmode="numeric" value="${set.perStop}" onchange="onRouteSetting('${boxId}')"></div>`;
+  showHereStatus();
+  kickHere();
 }
 function onRouteSetting(boxId) {
   const g = id => document.getElementById(boxId + '-' + id);
@@ -3004,11 +3119,14 @@ function onRouteSetting(boxId) {
     patch[f.key] = sel.value;
     patch[f.other] = oth.value.trim();
     oth.classList.toggle('hidden', sel.value !== 'other');
+    const here = g(f.kind + '-here');
+    if (here) here.classList.toggle('hidden', sel.value !== 'here');
   });
   patch.leave = g('leave').value || '09:00';
   patch.pmLeave = g('pmleave').value || '';
   patch.perStop = Math.max(0, parseInt(g('perstop').value, 10) || 0);
   saveAutoPlanSettings(patch);
+  kickHere();
   renderRouteSummary();
   // Keep the other copy of the form in step
   ['rs-home', 'rs-ap'].filter(id => id !== boxId).forEach(id => { const b = document.getElementById(id); if (b && b.innerHTML.trim()) renderRouteSettings(id); });
@@ -3029,6 +3147,7 @@ function refreshRouteForms() {
   const b = document.getElementById('rs-home');
   if (b && !b.classList.contains('hidden')) renderRouteSettings('rs-home');
   renderRouteSummary();
+  kickHere();   // a date was loaded: have the location ready for Plan Route
 }
 function toggleRouteSettings() {
   const b = document.getElementById('rs-home'), opening = b.classList.contains('hidden');
@@ -5340,7 +5459,9 @@ function fillFromPaste() {
 
 // WhatsApp messages sent from New Booking, before the booking is saved,
 // using whatever name, phone and date are on the form
-function waBookingMessage(kind) {
+// The WhatsApp link for one of the New Booking messages; nothing (after a
+// prompt) while the phone number is missing
+function bookingWaUrl(kind) {
   const name = document.getElementById('b-name').value.trim();
   const phone = cleanPhone(document.getElementById('b-phone').value);
   const date = document.getElementById('b-date').value;
@@ -5366,7 +5487,30 @@ function waBookingMessage(kind) {
 `;
     msg += `JazakAllahu khairan!`;
   }
-  window.open(`https://wa.me/${phone}?text=${encodeURIComponent(msg)}`, '_blank');
+  return `https://wa.me/${phone}?text=${encodeURIComponent(msg)}`;
+}
+function waBookingMessage(kind) {
+  const url = bookingWaUrl(kind);
+  if (url) window.open(url, '_blank');
+}
+
+/* Save & send confirmation: one tap saves the booking and opens the customer's
+   WhatsApp chat with the confirmation ready to send. WhatsApp has to open
+   inside the tap itself (once the tap is over, the phone blocks it as a
+   pop-up), so the booking is saved on this phone and its sheet save goes out
+   first, then WhatsApp opens while the sheet save finishes. If the switch to
+   WhatsApp cuts the sheet save off, it waits in the retry queue, which checks
+   the sheet before sending it again, so the booking is never added twice. */
+function sendConfirmationAndSave() {
+  if (_saving) { toast('Still saving the last booking, one moment'); return; }
+  const name = document.getElementById('b-name').value.trim();
+  const address = document.getElementById('b-address').value.trim();
+  const date = document.getElementById('b-date').value;
+  if (!name || !address || !date) { toast('Please fill in name, address, and date'); return; }
+  const url = bookingWaUrl('confirm');   // read before the form is cleared
+  if (!url) return;
+  guardSave(saveBooking);
+  window.open(url, '_blank');
 }
 
 /* Ask for reschedule, from the New Booking form: pick the new date and time
