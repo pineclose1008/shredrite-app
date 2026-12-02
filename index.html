@@ -2667,7 +2667,7 @@ const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzrdWc8I7v6OKdR
 // new deploys never arrive on their own. The app polls GitHub Pages for a
 // newer build and offers a one-tap refresh (never auto-reloads, so an
 // in-progress collection is never lost).
-const APP_VERSION = '2026-11-30.2';
+const APP_VERSION = '2026-12-02.1';
 
 function showUpdateBanner() {
   if (document.getElementById('update-banner')) return;
@@ -2899,18 +2899,7 @@ function loadDatePickups() {
     return;
   }
 
-  const bookings = getBookings();
-  const history = getHistory();
-  const completedIds = new Set(history.map(h => h.bookingId));
-
-  const filtered = bookings.filter(b => {
-    if (completedIds.has(b.id)) return false;
-    if (isClosedStatus(b.status)) return false;
-    return b.date === selectedDate;
-  }).sort((a, b) => (a.time || '').localeCompare(b.time || ''));
-
-  // Deduplicate by name+date
-  routeDatePickups = deduplicateBookings(filtered);
+  routeDatePickups = dayPickups(selectedDate);
 
   const summary = document.getElementById('route-summary');
   if (routeDatePickups.length === 0) {
@@ -2925,6 +2914,27 @@ function loadDatePickups() {
   document.getElementById('route-summary-title').textContent = dateLabel;
   document.getElementById('route-summary-count').textContent = routeDatePickups.length + ' stops';
   refreshRouteForms();
+  renderRouteSummaryNames();
+}
+// The open pickups for one date, in time order, straight from the phone's bookings
+function dayPickups(date) {
+  const completedIds = new Set(getHistory().map(h => h.bookingId));
+  const filtered = getBookings().filter(b => {
+    if (completedIds.has(b.id)) return false;
+    if (isClosedStatus(b.status)) return false;
+    return b.date === date;
+  }).sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+  return deduplicateBookings(filtered);   // by name + date
+}
+// The loaded day holds copies of the bookings. Re-read them after anything
+// that changes bookings (a sync, saved times), or the planning screen shows
+// and saves old times.
+function refreshLoadedDay() {
+  if (!routeDatePickups.length) return;
+  routeDatePickups = dayPickups(routeDatePickups[0].date);
+  const summary = document.getElementById('route-summary');
+  if (!routeDatePickups.length) { summary.classList.add('hidden'); return; }
+  document.getElementById('route-summary-count').textContent = routeDatePickups.length + ' stops';
   renderRouteSummaryNames();
 }
 function renderRouteSummaryNames() {
@@ -3188,7 +3198,24 @@ function toggleRouteSettings() {
 // booked slot. Times are kept as HH:MM, so a plain string compare is safe.
 function slotOf(b) {
   if (b && b.availableFrom && b.availableFrom >= '12:00') return 'pm';
-  return b && b.time && b.time >= '12:00' ? 'pm' : 'am';
+  if (!(b && b.time && b.time >= '12:00')) return 'am';
+  // A morning stop whose planned arrival ran past 12:00 is still a morning stop
+  const k = amKeep()[b.id];
+  return k && k.date === b.date && k.time === b.time ? 'am' : 'pm';
+}
+// Morning stops saved with a planned time past 12:00, kept on this phone:
+// { id: { date, time } }. Only that exact saved time counts, so changing the
+// time any other way (Edit, Reschedule, typing a new one) lets it go.
+let amKeepCache = null;
+function amKeep() {
+  if (!amKeepCache) amKeepCache = safeParse('sr_am_keep', {}) || {};
+  return amKeepCache;
+}
+function saveAmKeep(keep) {
+  const today = localDateStr();
+  Object.keys(keep).forEach(id => { if (!keep[id] || keep[id].date < today) delete keep[id]; });
+  amKeepCache = keep;
+  safeStore.setItem('sr_am_keep', JSON.stringify(keep));
 }
 
 // The "available from" field on New Booking ('b') and Edit ('e')
@@ -3566,6 +3593,7 @@ const toHHMM = m => { m = Math.round(m); return String(Math.floor(m / 60) % 24).
 // opts.keepOrder: leave the order on screen exactly as it is and only work out the times
 async function autoPlanForDate(opts) {
   opts = opts || {};
+  refreshLoadedDay();
   if (routeDatePickups.length === 0) { toast('Load a date first'); return; }
   const set = autoPlanSettings();
   document.getElementById('sync-overlay').style.display = 'flex';
@@ -3714,6 +3742,7 @@ let assignList = []; // ordered list of bookings for time assignment
 
 function openAssignTimes() {
   // Use routeDatePickups if already loaded, otherwise try today
+  refreshLoadedDay();
   if (routeDatePickups.length > 0) {
     assignList = slotSort([...routeDatePickups]);
   } else {
@@ -3932,9 +3961,7 @@ function saveAssignedTimes() {
   assignList.forEach((b, i) => {
     const input = document.getElementById('assign-time-' + i);
     const newTime = input ? input.value : '';
-    if (newTime) {
-      updates.push({ bookingId: b.id, row: b.row, time: newTime, name: b.name });
-    }
+    if (newTime) updates.push({ bookingId: b.id, time: newTime, slot: slotOf(b) });
   });
 
   if (updates.length === 0) {
@@ -3942,30 +3969,78 @@ function saveAssignedTimes() {
     return;
   }
 
-  // Update local bookings
+  // A morning stop whose planned arrival runs past 12:00 stays a morning stop.
+  // Only for a time that came from the plan: typing an afternoon time into a
+  // morning card by hand still moves that stop to the afternoon.
+  const planned = new Map(((autoPlanLast && autoPlanLast.plan) || []).map(p => [p.b.id, p]));
+  const keep = Object.assign({}, amKeep());
+  const byId = new Map(updates.map(u => [u.bookingId, u]));
+
+  // Update local bookings. Until the sheet shows the new time, a sync keeps
+  // the phone's time for that booking (see the sheet sync).
   const bookings = getBookings();
-  updates.forEach(u => {
-    const idx = bookings.findIndex(b => b.id === u.bookingId);
-    if (idx !== -1) {
-      bookings[idx].time = u.time;
+  const writes = [];
+  bookings.forEach(b => {
+    const u = byId.get(b.id);
+    if (!u) return;
+    const p = planned.get(b.id);
+    const had = keep[b.id];   // already kept as a morning stop at this very time
+    if (u.slot === 'am' && u.time >= '12:00' && ((p && p.slot === 'am' && p.eta === u.time) || (had && had.date === b.date && had.time === u.time))) keep[b.id] = { date: b.date, time: u.time };
+    else delete keep[b.id];
+    const changed = b.time !== u.time;
+    b.time = u.time;
+    if (!SYNC_ENABLED) return;
+    if (!b.row) {
+      // Not in the sheet yet: its waiting save carries the time
+      const q = getFailedQueue(), nm = String(b.name || '').trim().toLowerCase();
+      let hit = false;
+      q.forEach(it => {
+        if (it.body && it.body.action === 'addBooking' && it.body.date === b.date && String(it.body.name || '').trim().toLowerCase() === nm) { it.body.time = u.time; hit = true; }
+      });
+      if (hit) saveFailedQueue(q);
+      return;
     }
+    if (!changed && !b.timePending) return;   // the sheet already has this time
+    b.timePending = Date.now();
+    // The sheet reads a rescheduled booking's time from its Rescheduled Time
+    // column, which only the reschedule action writes: same date, new time.
+    writes.push(b.rescheduled
+      ? { action: 'reschedule', row: b.row, name: b.name || '', findDate: b.date, newDate: b.date, newTime: u.time }
+      : { action: 'assignTime', row: b.row, time: u.time });
   });
   saveBookings(bookings);
+  saveAmKeep(keep);
 
-  // Sync each to Google Sheet (update rescheduled time)
-  if (SYNC_ENABLED) {
-    let batchFailed = 0;
-    const syncPromises = updates.filter(u => u.row).map(u => {
-      const body = { action: 'assignTime', row: u.row, time: u.time };
-      return apiPost(body).catch(() => { batchFailed++; enqueueFailedWrite(body); });
-    });
-    Promise.all(syncPromises).then(() => {
-      if (batchFailed > 0) toast(updates.length + ' times saved (' + batchFailed + ' pending sync)');
-      else toast(updates.length + ' times saved and synced');
-    });
-  } else {
-    toast(updates.length + ' times saved');
-  }
+  // The copies on screen follow, so leaving and coming back shows what was saved
+  assignList.concat(routeDatePickups).forEach(b => { const u = byId.get(b.id); if (u) b.time = u.time; });
+  refreshLoadedDay();
+  renderPickups();
+
+  if (!SYNC_ENABLED) { toast(updates.length + ' times saved'); return; }
+  if (!writes.length) { toast(updates.length + ' times saved'); return; }
+
+  // Every write waits in the resend list from the start and is taken off as
+  // the sheet accepts it, so closing the app half-way loses none of them.
+  const stamp = Date.now();
+  const items = writes.map((body, k) => ({ body, ts: stamp + k }));
+  saveFailedQueue(getFailedQueue().concat(items));
+  const done = it => saveFailedQueue(getFailedQueue().filter(x => !(x.ts === it.ts && JSON.stringify(x.body) === JSON.stringify(it.body))));
+  // One at a time, in order: the sheet handles one write at a time anyway
+  (async () => {
+    let failed = 0;
+    for (const it of items) {
+      try {
+        const data = await (await apiPost(it.body)).json();
+        if (data && data.error) {
+          failed++;
+          if (data.error === 'Invalid row') done(it);   // a row that is gone can never be saved
+        } else done(it);
+      } catch (err) {
+        failed++;
+      }
+    }
+    toast(failed ? updates.length + ' times saved on this phone (' + failed + ' still to reach the sheet)' : updates.length + ' times saved and synced');
+  })();
 }
 
 /* ══════════════════════════════════════════════════════════════
@@ -4244,10 +4319,22 @@ async function syncFromSheet(status) {
         // until the sheet echoes the new date.
         const rescheduledLocal = [];
         const rescheduledIds = new Set();
+        // The sheet also marks its own rows "rescheduled". A copy that came
+        // from the sheet is not a change made on this phone: for those the
+        // sheet is right, including when it has since closed or moved the row.
+        const windowEnd = localDateStr(new Date(Date.now() + 6 * 86400000));
+        const queuedRows = new Set(getFailedQueue().map(it => it.body && it.body.row).filter(Boolean));
         localBookings.filter(b => b.rescheduled).forEach(local => {
           const sid = sheetIdOf(local);
           const sheetVersion = sid ? sheetBookings.find(s => s.id === sid) : null;
-          if (sheetVersion && sheetVersion.date === local.date) {
+          if (local.sheetCopy && !local.rescheduledAt) {
+            // not an override: the fresh sheet row (or its absence) stands
+          } else if (!sheetVersion && sid && local.date <= windowEnd && !queuedRows.has(local.row)
+                     && Date.now() - Number(local.rescheduledAt || 0) > 10 * 60000) {
+            // Its new date is inside the days the sheet sends, nothing is
+            // waiting to be sent for it, and the sheet no longer lists it as
+            // open: it was completed or cancelled there. Let it go.
+          } else if (sheetVersion && sheetVersion.date === local.date) {
             delete local.rescheduled; // sheet caught up, no longer need to override
           } else if (!sheetVersion && sid && local.date < localDateStr()) {
             // Sheet row no longer comes back as upcoming and the local date is
@@ -4307,6 +4394,17 @@ async function syncFromSheet(status) {
           sv.availPending = local.availPending;
         });
 
+        // Planned times saved on the phone and still on their way to the
+        // sheet: the same hold, for the time (two days at most)
+        localBookings.filter(b => b.timePending).forEach(local => {
+          if (Date.now() - Number(local.timePending) > 2 * 86400000) return;
+          const sid = sheetIdOf(local);
+          const sv = sid ? sheetBookings.find(x => x.id === sid) : null;
+          if (!sv || sv.date !== local.date || String(sv.time || '') === String(local.time || '')) return;
+          sv.time = local.time;
+          sv.timePending = local.timePending;
+        });
+
         // Filter out stale sheet entries for bookings with a pending local override
         const freshSheetBookings = sheetBookings.filter(s => !rescheduledIds.has(s.id) && !cancelledLocal.has(s.id) && !editedIds.has(s.id));
 
@@ -4322,6 +4420,7 @@ async function syncFromSheet(status) {
         });
 
         // Deduplicate by name+date (same person on same date = duplicate)
+        freshSheetBookings.forEach(b => { b.sheetCopy = true; });
         const deduped = deduplicateBookings([...freshSheetBookings, ...rescheduledLocal, ...cancelledCarry, ...editedCarry, ...localOnlyBookings]);
         saveBookings(deduped);
       } else {
@@ -4337,6 +4436,7 @@ async function syncFromSheet(status) {
 
     overlay.style.display = 'none';
     renderPickups();
+    refreshLoadedDay();
     toast('Synced with Google Sheet');
   } catch (err) {
     console.error('Sync error:', err);
@@ -9051,12 +9151,14 @@ function confirmReschedule() {
   if (idx !== -1) {
     bookings[idx].date = newDate;
     if (newTime) bookings[idx].time = newTime;
+    bookings[idx].rescheduledAt = Date.now(); delete bookings[idx].sheetCopy; delete bookings[idx].timePending;
     bookings[idx].rescheduled = true;
     bookings[idx].status = 'Rescheduled';
   } else {
     // Booking was only in sr_filtered_bookings - add it to sr_bookings
     target.date = newDate;
     if (newTime) target.time = newTime;
+    target.rescheduledAt = Date.now(); delete target.sheetCopy; delete target.timePending;
     target.rescheduled = true;
     target.status = 'Rescheduled';
     bookings.push(target);
