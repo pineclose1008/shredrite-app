@@ -1492,6 +1492,19 @@ textarea.form-input {
   max-height: 40px;
   padding: 10px 0;
 }
+
+/* Company money (customer money that reached Hambali, not ShredRite) */
+.owner-flag { background:#FFF4F2; border-left:3px solid #C62828; color:#7A1F1F; font-size:12px; line-height:1.5; padding:8px 10px; border-radius:0 6px 6px 0; margin:6px 0 12px; }
+.owner-tag { background:#FFEBEE; color:#C62828; font-weight:700; padding:0 6px; border-radius:6px; }
+.owner-card { background:var(--white); padding:14px; border-radius:var(--radius-md); border:1px solid var(--grey-100); margin-bottom:16px; }
+.owner-card h3 { font-size:13px; font-weight:700; color:var(--navy); margin:0 0 2px; }
+.owner-big { font-size:26px; font-weight:800; margin:6px 0 2px; }
+.owner-row { display:flex; justify-content:space-between; font-size:13px; padding:5px 0; border-bottom:1px dotted var(--grey-100); }
+.owner-row.total { font-weight:700; border-bottom:0; border-top:1px solid var(--grey-200); }
+.owner-bar { height:8px; background:var(--grey-100); border-radius:4px; overflow:hidden; margin:6px 0 2px; }
+.owner-bar > div { height:100%; }
+.owner-form { background:#F8F7F4; border-radius:8px; padding:10px; margin-top:8px; }
+.owner-banner { background:#FFF4F2; border:1px solid #F3C9C4; color:#7A1F1F; border-radius:var(--radius-md); padding:10px 12px; font-size:13px; line-height:1.45; margin-bottom:10px; cursor:pointer; }
 </style>
 </head>
 <body>
@@ -1565,6 +1578,7 @@ textarea.form-input {
           <div class="rs-box hidden" id="rs-home"></div>
         </div>
       </div>
+      <div id="owner-banner"></div>
       <div id="pickup-list"></div>
     </div>
 
@@ -1693,10 +1707,11 @@ textarea.form-input {
       <div id="paynow-to-wrap">
         <label class="form-label">PayNow to</label>
         <div class="toggle-group" id="toggle-paynow-to">
-          <button class="toggle-btn active" data-value="personal" onclick="setToggle('toggle-paynow-to', 'personal')">Personal (8383 1987)</button>
-          <button class="toggle-btn" data-value="shredrite" onclick="setToggle('toggle-paynow-to', 'shredrite')">ShredRite QR (UEN)</button>
+          <button class="toggle-btn active" data-value="shredrite" onclick="setToggle('toggle-paynow-to', 'shredrite');syncPayNowToVisibility()">ShredRite QR (UEN)</button>
+          <button class="toggle-btn" data-value="personal" onclick="setToggle('toggle-paynow-to', 'personal');syncPayNowToVisibility()">My PayNow (8383 1987)</button>
         </div>
       </div>
+      <div id="owner-pay-flag" class="owner-flag hidden"></div>
 
       <label class="form-label">Customer Type</label>
       <div class="toggle-group" id="toggle-collect-type">
@@ -2042,6 +2057,8 @@ textarea.form-input {
     <!-- ═══ REVENUE SUMMARY PAGE ═══ -->
     <div class="page" id="page-revenue">
       <h2 class="section-title">Revenue Summary</h2>
+
+      <div id="owner-card" class="owner-card"></div>
 
       <div class="map-entry" onclick="openBookingsMap()">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 3L3 6v15l6-3 6 3 6-3V3l-6 3-6-3z"/><path d="M9 3v15M15 6v15"/></svg>
@@ -2667,7 +2684,7 @@ const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzrdWc8I7v6OKdR
 // new deploys never arrive on their own. The app polls GitHub Pages for a
 // newer build and offers a one-tap refresh (never auto-reloads, so an
 // in-progress collection is never lost).
-const APP_VERSION = '2026-12-02.1';
+const APP_VERSION = '2026-12-03.1';
 
 function showUpdateBanner() {
   if (document.getElementById('update-banner')) return;
@@ -2798,7 +2815,7 @@ async function retryFailedWrites() {
   // Only these known deterministic backend rejections can never succeed on
   // retry. Everything else (Unauthorized, Unknown action, transient Apps
   // Script service errors) stays queued.
-  const PERMANENT_REJECTION = /^(Invalid row|Invalid status|Missing time|Missing newDate|Missing required fields|Booking already completed|Row is (Cancelled|Duplicate)|Invalid shift|Invalid batch id|Invalid paid date|No shifts selected)/;
+  const PERMANENT_REJECTION = /^(Invalid row|Invalid status|Missing time|Missing newDate|Missing required fields|Booking already completed|Row is (Cancelled|Duplicate)|Invalid shift|Invalid batch id|Invalid paid date|No shifts selected|Invalid entry id|Invalid amount|Invalid type|Invalid date)/;
   for (const item of q) {
     try {
       // A new booking whose first save was cut off (the phone switched to
@@ -4598,6 +4615,7 @@ function showPage(name) {
   }
 
   if (name === 'home') renderPickups();
+  if (name === 'revenue') renderOwnerCard();
   if (name === 'history') renderHistory();
   if (name === 'staff') { renderStaff(); loadStaffShifts(true); }
   if (name === 'map' && typeof mapL !== 'undefined' && mapL) setTimeout(() => mapL.invalidateSize(), 60);
@@ -4608,6 +4626,7 @@ function showPage(name) {
    ══════════════════════════════════════════════════════════════ */
 function renderPickups() {
   const list = document.getElementById('pickup-list');
+  renderOwnerBanner();
   const today = localDateStr();
   const history = getHistory();
   const completedIds = new Set(history.map(h => h.bookingId));
@@ -4711,6 +4730,7 @@ function renderPickups() {
         ${b.netWeight ? `<span>${Number(b.netWeight).toFixed(1)} kg</span>` : ''}
         ${b.totalCollected ? `<span style="color:var(--gold);font-weight:600;">$${Number(b.totalCollected).toFixed(2)}</span>` : ''}
         ${b.paymentMethod ? `<span>${esc(b.paymentMethod)}</span>` : ''}
+        ${(b.date || '') >= OWNER_TRACK_FROM && ['personal', 'cash'].includes(paidToOf(b)) ? '<span class="owner-tag">To me</span>' : ''}
       </div>`;
     }
 
@@ -4785,6 +4805,11 @@ function viewCompleted(bookingId) {
   if (b.bookingFee) rows += tr('Booking Fee', '$' + Number(b.bookingFee).toFixed(2));
   if (b.totalCollected) rows += `<tr><td style="padding:10px 0;font-weight:700;">Total Collected</td><td id="vc-total-cell" style="padding:10px 0;text-align:right;font-weight:700;color:var(--gold);">$${Number(b.totalCollected).toFixed(2)}</td></tr>`;
   if (b.paymentMethod) rows += tr('Payment Method', esc(b.paymentMethod));
+  if (b.paymentMethod) {
+    const pt = paidToOf(b);
+    rows += tr('Paid to', pt === 'company' ? 'ShredRite'
+      : `<span style="color:#C62828;">${pt === 'cash' ? 'Cash to you' : 'Your PayNow'} (company money)</span>`);
+  }
   if (b.referral) rows += tr('Discount Code', esc(b.referral));
   if (b.certNum) rows += tr('Certificate', esc(b.certNum));
 
@@ -4937,7 +4962,7 @@ function startCollection(bookingId) {
 
   setToggle('toggle-paid', currentPickup.bookingPaid === 'Yes' ? 'Yes' : 'No');
   setToggle('toggle-payment', 'PayNow');
-  setToggle('toggle-paynow-to', 'personal');
+  setToggle('toggle-paynow-to', 'shredrite');
   syncPayNowToVisibility();
   setToggle('toggle-collect-type', currentPickup.customerType === 'Institution' ? 'Institution' : 'Home');
 
@@ -5117,7 +5142,7 @@ function generateReceipt() {
   const discount = parseFloat(document.getElementById('c-discount').value) || 0;
   const bookingPaid = getToggle('toggle-paid');
   const paymentMethod = getToggle('toggle-payment');
-  const paynowTo = paymentMethod === 'PayNow' ? (getToggle('toggle-paynow-to') || 'personal') : '';
+  const paynowTo = paymentMethod === 'PayNow' ? (getToggle('toggle-paynow-to') || 'shredrite') : '';
   const remarks = document.getElementById('c-remarks').value.trim();
 
   if (paper === 0 && frame === 0 && other === 0) {
@@ -5556,6 +5581,10 @@ async function saveCollection() {
 
   // Sync to Google Sheet
   const certNum = await syncCollectionToSheet(currentPickup, c);
+  if (c.paymentMethod === 'Cash' || (c.paymentMethod === 'PayNow' && c.paynowTo !== 'shredrite')) {
+    const amt = Number(c.totalDue || 0).toFixed(2);
+    setTimeout(() => toast('Flagged: $' + amt + ' went to you, not ShredRite. Transfer it to ShredRite.'), 1800);
+  }
 
   document.getElementById('sync-overlay').style.display = 'none';
   toast((currentPickup._editing ? 'Collection updated' : 'Collection saved') + (certNum ? ' - Certificate ' + certNum : ''));
@@ -9355,9 +9384,287 @@ function paynowToFor(bookingId, notes) {
   return /PayNow to ShredRite UEN/i.test(String(notes || '')) ? 'shredrite' : 'personal';
 }
 
+/* ══════════════════════════════════════════════════════════════
+   COMPANY MONEY
+   Customer money that went to Hambali's own PayNow or his hands is still
+   ShredRite's. This keeps a running count of it, takes off company costs he
+   paid from his own money and transfers he made back, and flags it:
+     - every collection paid to him (form, job card, job detail, day summary)
+     - every Friday on the home screen while money is still with him
+     - when what he kept in a month passes his monthly pay limit ($3,000)
+   Tracking starts 1 Nov 2026. Transfers and costs he paid live in the
+   "Owner Money" sheet tab (backend actions getOwnerMoney / saveOwnerMoney).
+   ══════════════════════════════════════════════════════════════ */
+const OWNER_TRACK_FROM = '2026-11-01';
+const OWNER_TYPES = { transfer: 'Transfer to ShredRite', cost: 'Company cost I paid' };
+const OWNER_COST_KINDS = ['Frames give-back', 'Masjid give-back', 'Van rental / transport', 'Supplies', 'Other company cost'];
+let ownerMonth = '';
+let ownerBackendReady = null;
+
+function ownerMoney(v) {
+  return (v < -0.004 ? '-$' : '$') + Math.abs(v).toLocaleString('en-SG', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+function ownerLimit() {
+  let v = 0;
+  try { v = Number(safeStore.getItem('sr_owner_limit')); } catch (e) {}
+  return v > 0 ? v : 3000;
+}
+function setOwnerLimit(v) {
+  const n = Math.round(Number(v));
+  if (!(n > 0)) { toast('Enter a monthly amount'); return; }
+  safeStore.setItem('sr_owner_limit', String(n));
+  renderOwnerCard();
+}
+
+// Where a completed collection's money went: 'company', 'personal' (his PayNow), 'cash' or 'unknown'
+function paidToOf(b) {
+  const notes = String(b.notes || '');
+  if (/PayNow to ShredRite UEN/i.test(notes) || /^Invoiced SR-INV/i.test(notes)) return 'company';
+  if (/^DROP-/i.test(String(b.referral || ''))) return 'company';   // masjid drop-offs pay the ShredRite QR
+  const h = getHistory().find(x => x.bookingId === b.id);
+  if (h && h.paynowTo === 'shredrite' && h.paymentMethod === 'PayNow') return 'company';
+  const pm = String(b.paymentMethod || '').trim().toLowerCase();
+  if (pm === 'cash') return 'cash';
+  if (pm === 'paynow') return 'personal';
+  return 'unknown';
+}
+// Staff pay not marked "from ShredRite" came out of Hambali's own money (older rows said just "PayNow")
+function staffPaidByMe(via) { return !/shredrite/i.test(String(via || '')); }
+
+function getOwnerEntries() { return safeParse('sr_owner_money', []); }
+function saveOwnerEntries(a) { safeStore.setItem('sr_owner_money', JSON.stringify(a)); }
+
+async function loadOwnerEntries() {
+  let local = getOwnerEntries();
+  if (!SYNC_ENABLED) return local;
+  try {
+    const d = await (await fetch(apiGet('action=getOwnerMoney'))).json();
+    if (d.error) { ownerBackendReady = !/Unknown action/i.test(d.error); return local; }
+    ownerBackendReady = true;
+    const server = (d.entries || []).map(e => ({ ...e, amount: Number(e.amount) || 0 }));
+    const ids = new Set(server.map(e => e.id));
+    const removed = new Set(local.filter(e => e.removed).map(e => e.id));
+    const keep = server.filter(e => !removed.has(e.id))
+      .concat(local.filter(e => e.pending && !e.removed && !ids.has(e.id)))
+      .concat(local.filter(e => e.removed && ids.has(e.id)));
+    saveOwnerEntries(keep);
+    return keep;
+  } catch (e) { return local; }
+}
+
+async function writeOwnerEntry(entry, remove) {
+  const body = { action: 'saveOwnerMoney', entry: { id: entry.id, date: entry.date, type: entry.type, amount: entry.amount, ref: entry.ref || '', note: entry.note || '' } };
+  if (remove) body.remove = true;
+  try {
+    const d = await (await apiPost(body)).json();
+    if (d.error) throw new Error(d.error);
+    return true;
+  } catch (err) {
+    console.error('Owner money sync error:', err);
+    enqueueFailedWrite(body);
+    return false;
+  }
+}
+
+async function addOwnerEntry(kind) {
+  const f = id => document.getElementById(id);
+  const amount = Math.round(Number(f('om-amt').value) * 100) / 100;
+  const date = f('om-date').value || localDateStr();
+  if (!(amount > 0)) { toast('Enter the amount'); return; }
+  if (date < OWNER_TRACK_FROM) { toast('Tracking starts 1 Nov 2026'); return; }
+  const type = kind === 'transfer' ? OWNER_TYPES.transfer : OWNER_TYPES.cost;
+  const what = kind === 'transfer' ? '' : (f('om-kind').value || 'Other company cost');
+  const extra = (f('om-note').value || '').trim();
+  const entry = {
+    id: 'OM-' + date.replace(/-/g, '') + '-' + Math.random().toString(36).slice(2, 7),
+    date, type, amount,
+    ref: kind === 'transfer' ? extra : '',
+    note: kind === 'transfer' ? '' : [what, extra].filter(Boolean).join(': '),
+    pending: true
+  };
+  const all = getOwnerEntries();
+  all.push(entry);
+  saveOwnerEntries(all);
+  window._ownerForm = '';
+  toast(kind === 'transfer' ? 'Transfer logged' : 'Company cost logged');
+  renderOwnerCard(true);
+  if (await writeOwnerEntry(entry)) {
+    const a = getOwnerEntries();
+    const e = a.find(x => x.id === entry.id);
+    if (e) { delete e.pending; saveOwnerEntries(a); }
+  }
+}
+
+async function removeOwnerEntry(id) {
+  if (window._omArm !== id) { window._omArm = id; toast('Tap Remove again to delete this entry'); renderOwnerCard(true); return; }
+  window._omArm = null;
+  const all = getOwnerEntries();
+  const e = all.find(x => x.id === id);
+  if (!e) return;
+  if (e.pending) {
+    // Never synced: drop it here and take its queued save off the retry list too
+    saveOwnerEntries(all.filter(x => x.id !== id));
+    saveFailedQueue(getFailedQueue().filter(q => !(q.body && q.body.action === 'saveOwnerMoney' && q.body.entry && q.body.entry.id === id)));
+    updateSyncBadge();
+    renderOwnerCard(true);
+    return;
+  }
+  e.removed = true;
+  saveOwnerEntries(all);
+  renderOwnerCard(true);
+  if (await writeOwnerEntry(e, true)) saveOwnerEntries(getOwnerEntries().filter(x => x.id !== id));
+}
+
+function openOwnerForm(kind) { window._ownerForm = window._ownerForm === kind ? '' : kind; renderOwnerCard(true); }
+
+// Month-by-month figures since tracking began
+function ownerFigures(jobs, shifts, entries) {
+  const per = {};
+  const P = m => per[m] || (per[m] = { paynow: 0, paynowN: 0, cash: 0, cashN: 0, staff: 0, costs: 0, transfers: 0, frames: 0 });
+  jobs.forEach(b => {
+    if (!b.date || b.date < OWNER_TRACK_FROM) return;
+    const p = P(b.date.slice(0, 7));
+    p.frames += (b.frameKg || 0) * FRAMES_RATE;
+    const pt = paidToOf(b);
+    if (pt === 'personal') { p.paynow += b.totalCollected || 0; p.paynowN++; }
+    else if (pt === 'cash') { p.cash += b.totalCollected || 0; p.cashN++; }
+  });
+  shifts.forEach(sh => {
+    if (sh.status !== 'Paid' || !sh.paidOn || sh.paidOn < OWNER_TRACK_FROM || !staffPaidByMe(sh.paidVia)) return;
+    const pay = sh.pay != null && sh.pay !== '' ? Number(sh.pay) : stPay(sh);
+    P(sh.paidOn.slice(0, 7)).staff += pay || 0;
+  });
+  entries.forEach(e => {
+    if (e.removed || !e.date || e.date < OWNER_TRACK_FROM) return;
+    const p = P(e.date.slice(0, 7));
+    if (e.type === OWNER_TYPES.transfer) p.transfers += Number(e.amount) || 0;
+    else p.costs += Number(e.amount) || 0;
+  });
+  Object.values(per).forEach(p => {
+    p.toMe = p.paynow + p.cash;
+    p.kept = p.toMe - p.staff - p.costs - p.transfers;
+  });
+  return per;
+}
+function ownerBalanceTo(per, month) {
+  return Object.keys(per).filter(m => m <= month).reduce((t, m) => t + per[m].kept, 0);
+}
+
+async function renderOwnerCard(cachedOnly) {
+  const el = document.getElementById('owner-card');
+  if (!el) return;
+  if (!ownerMonth) ownerMonth = currentMonthKey();
+  if (!cachedOnly) {
+    if (!el.innerHTML) el.innerHTML = '<h3>Company money with you</h3><div style="font-size:12px;color:var(--grey-500);">Loading...</div>';
+    let jobs = null, shifts = null;
+    if (SYNC_ENABLED) {
+      try { jobs = await fetchBookingsPaged('action=getBookings&status=completed&from=' + OWNER_TRACK_FROM + '&to=' + localDateStr()); } catch (e) {}
+      try {
+        const d = await (await fetch(apiGet('action=getStaffShifts'))).json();
+        if (!d.error) shifts = d.shifts || [];
+      } catch (e) {}
+    }
+    if (jobs) safeStore.setItem('sr_owner_jobs', JSON.stringify(jobs.map(b => ({
+      id: b.id, date: b.date, name: b.name, totalCollected: b.totalCollected, frameKg: b.frameKg,
+      paymentMethod: b.paymentMethod, notes: b.notes, referral: b.referral }))));
+    window._ownerShifts = shifts || getShifts();
+    await loadOwnerEntries();
+  }
+  const jobs = safeParse('sr_owner_jobs', []);
+  const shifts = window._ownerShifts || getShifts();
+  const entries = getOwnerEntries();
+  const per = ownerFigures(jobs, shifts, entries);
+  const nowKey = currentMonthKey();
+  const balanceNow = ownerBalanceTo(per, nowKey > ownerMonth ? nowKey : ownerMonth);
+  const balance = ownerBalanceTo(per, ownerMonth);
+  const p = per[ownerMonth] || { paynow: 0, paynowN: 0, cash: 0, cashN: 0, staff: 0, costs: 0, transfers: 0, frames: 0, toMe: 0, kept: 0 };
+  const carried = balance - p.kept;
+  const limit = ownerLimit();
+  const over = p.kept - limit;
+  safeStore.setItem('sr_owner_cache', JSON.stringify({ balance: balanceNow, kept: (per[nowKey] || { kept: 0 }).kept, month: nowKey, at: Date.now() }));
+  renderOwnerBanner();
+
+  const monthName = new Date(ownerMonth + '-01T12:00:00').toLocaleDateString('en-SG', { month: 'long', year: 'numeric' });
+  const row = (label, v, cls) => `<div class="owner-row ${cls || ''}"><span>${label}</span><span>${v}</span></div>`;
+  const pct = Math.max(0, Math.min(100, Math.round(100 * p.kept / limit)));
+  const monthEntries = entries.filter(e => !e.removed && (e.date || '').slice(0, 7) === ownerMonth).sort((a, b) => a.date.localeCompare(b.date));
+  const form = window._ownerForm || '';
+  const framesHint = p.frames > 0 ? `Frames give-back for ${monthName}: <b>${ownerMoney(p.frames)}</b>.` : '';
+  el.innerHTML = `
+    <h3>Company money with you</h3>
+    <div style="font-size:11px;color:var(--grey-500);line-height:1.55;background:#F4F7FA;border-left:3px solid #8FA9C4;padding:8px 10px;border-radius:0 6px 6px 0;margin:6px 0 8px;">
+      Customers who pay your own PayNow or cash are still paying ShredRite. This counts that money, takes off company costs you paid
+      yourself and what you have moved back to the ShredRite account. Counted from 1 Nov 2026.
+    </div>
+    <div class="owner-big" style="color:${balance > 0.5 ? '#C62828' : '#2E7D32'};">${ownerMoney(balance)}</div>
+    <div style="font-size:12px;color:var(--grey-500);margin-bottom:10px;">${balance > 0.5 ? 'still with you at the end of ' + monthName + '. Transfer it to ShredRite.' : 'Nothing owed to ShredRite at the end of ' + monthName + '.'}</div>
+    <div style="display:flex;gap:8px;align-items:center;margin-bottom:6px;">
+      <label class="form-label" style="margin:0;">Month</label>
+      <input type="month" class="form-input" style="flex:1;" min="${OWNER_TRACK_FROM.slice(0, 7)}" value="${ownerMonth}" onchange="ownerMonth=this.value||currentMonthKey();renderOwnerCard(true)">
+    </div>
+    ${Math.abs(carried) > 0.004 ? row('Brought forward from earlier months', ownerMoney(carried)) : ''}
+    ${row(`Customers paid your PayNow (${p.paynowN})`, ownerMoney(p.paynow))}
+    ${row(`Customers paid you cash (${p.cashN})`, ownerMoney(p.cash))}
+    ${row('Staff paid from your own money', ownerMoney(-p.staff))}
+    ${row('Other company costs you paid', ownerMoney(-p.costs))}
+    ${row('Transferred to ShredRite', ownerMoney(-p.transfers))}
+    ${row('With you at month end', ownerMoney(balance), 'total')}
+    <div style="margin-top:10px;font-size:12px;font-weight:700;color:var(--navy);">Kept this month: ${ownerMoney(p.kept)} of your ${ownerMoney(limit)} limit</div>
+    <div class="owner-bar"><div style="width:${pct}%;background:${over > 0 ? '#C62828' : (pct > 80 ? '#E0A100' : '#2E7D32')};"></div></div>
+    ${over > 0 ? `<div class="owner-flag"><b>Over your monthly limit by ${ownerMoney(over)}.</b> Anything above your pay is ShredRite's money: transfer it back.</div>`
+      : `<div style="font-size:11px;color:var(--grey-500);">Your limit is what you have agreed to pay yourself each month. Keep this at or under it.</div>`}
+    <div style="display:flex;gap:8px;margin-top:10px;">
+      <button class="btn-primary" style="flex:1;padding:10px 6px;font-size:13px;" onclick="openOwnerForm('transfer')">I transferred to ShredRite</button>
+      <button class="btn-secondary" style="flex:1;padding:10px 6px;font-size:13px;" onclick="openOwnerForm('cost')">I paid a company cost</button>
+    </div>
+    ${form ? `<div class="owner-form">
+      ${form === 'cost' ? `<label class="form-label">What it was</label><select class="form-input" id="om-kind">${OWNER_COST_KINDS.map(k => `<option>${k}</option>`).join('')}</select>
+        <div style="font-size:11px;color:var(--grey-500);margin:4px 0 6px;">${framesHint} Staff pay is counted from Staff Hours, so do not log it here.</div>` : ''}
+      <div class="form-row" style="margin-top:4px;">
+        <div class="form-group"><label class="form-label">Amount ($)</label><input type="number" step="0.01" min="0" class="form-input" id="om-amt" value="${form === 'transfer' && balance > 0 ? balance.toFixed(2) : ''}"></div>
+        <div class="form-group"><label class="form-label">Date</label><input type="date" class="form-input" id="om-date" value="${localDateStr()}" min="${OWNER_TRACK_FROM}"></div>
+      </div>
+      <label class="form-label">${form === 'transfer' ? 'Bank reference (optional)' : 'Note (optional)'}</label>
+      <input type="text" class="form-input" id="om-note" placeholder="${form === 'transfer' ? 'e.g. OCBC ref' : 'e.g. November frames'}">
+      <button class="btn-primary gold mt-8" style="width:100%;" onclick="addOwnerEntry('${form}')">Save</button>
+    </div>` : ''}
+    ${monthEntries.length ? `<div style="margin-top:12px;font-size:12px;font-weight:700;color:var(--navy);">Logged in ${monthName}</div>
+      ${monthEntries.map(e => `<div class="owner-row" style="font-size:12px;">
+        <span>${formatDateStr(e.date, { day: 'numeric', month: 'short' })} &middot; ${esc(e.type === OWNER_TYPES.transfer ? 'Transfer to ShredRite' + (e.ref ? ' (' + e.ref + ')' : '') : (e.note || 'Company cost'))}${e.pending ? ' <span style="color:var(--grey-500);">(not synced yet)</span>' : ''}</span>
+        <span>${ownerMoney(e.type === OWNER_TYPES.transfer ? -e.amount : -e.amount)} <button class="st-linkbtn" style="display:inline;padding:0 0 0 6px;" onclick="removeOwnerEntry('${esc(e.id)}')">${window._omArm === e.id ? 'Tap again' : 'Remove'}</button></span>
+      </div>`).join('')}` : ''}
+    ${ownerBackendReady === false ? `<div style="font-size:11px;color:#8A6D00;margin-top:8px;">The sheet update for this card is not live yet. Entries are kept on this phone and sent once it is.</div>` : ''}
+    <div style="display:flex;gap:6px;align-items:center;margin-top:10px;font-size:11px;color:var(--grey-500);">
+      Monthly pay limit $<input type="number" min="0" step="100" value="${limit}" style="width:80px;padding:2px 4px;border:1px solid var(--grey-200);border-radius:4px;" onchange="setOwnerLimit(this.value)">
+    </div>`;
+}
+
+// Home screen: on Fridays while company money is still with Hambali, and whenever he is over his limit
+function renderOwnerBanner() {
+  const el = document.getElementById('owner-banner');
+  if (!el) return;
+  const c = safeParse('sr_owner_cache', null);
+  let html = '';
+  if (c && c.balance > 0.5 && new Date().getDay() === 5) {
+    html += `<div class="owner-banner" onclick="showPage('revenue')"><b>Friday: transfer ${ownerMoney(c.balance)} to ShredRite.</b> Company money is still with you. Tap to log the transfer.</div>`;
+  }
+  if (c && c.month === currentMonthKey() && c.kept > ownerLimit()) {
+    html += `<div class="owner-banner" onclick="showPage('revenue')"><b>You have kept ${ownerMoney(c.kept)} this month,</b> over your ${ownerMoney(ownerLimit())} limit.</div>`;
+  }
+  el.innerHTML = html;
+}
+
 function syncPayNowToVisibility() {
   const wrap = document.getElementById('paynow-to-wrap');
-  if (wrap) wrap.classList.toggle('hidden', getToggle('toggle-payment') !== 'PayNow');
+  const pm = getToggle('toggle-payment');
+  if (wrap) wrap.classList.toggle('hidden', pm !== 'PayNow');
+  // Flag every use of personal PayNow or cash: it is still company money
+  const flag = document.getElementById('owner-pay-flag');
+  if (flag) {
+    const toMe = pm === 'Cash' || (pm === 'PayNow' && getToggle('toggle-paynow-to') === 'personal');
+    flag.classList.toggle('hidden', !toMe);
+    flag.innerHTML = toMe ? '<b>' + (pm === 'Cash' ? 'Cash' : 'This PayNow') + ' goes to you, not ShredRite.</b> It is still company money, so it is counted in Revenue, Company money, until you transfer it to ShredRite.' : '';
+  }
 }
 
 /* ══════════════════════════════════════════════════════════════
@@ -9470,17 +9777,20 @@ async function sendDaySummary() {
     const today = localDateStr();
     const jobs = await fetchBookingsPaged('action=getBookings&status=completed&from=' + today + '&to=' + today);
     if (jobs.length === 0) { toast('No completed collections today'); return; }
-    let totalKg = 0, totalCollected = 0;
+    let totalKg = 0, totalCollected = 0, toMe = 0, toMeN = 0;
     const unpaid = [];
     const lines = jobs.map(b => {
       totalKg += b.netWeight || 0;
       totalCollected += b.totalCollected || 0;
       const isUnpaid = b.paymentStatus !== 'Received' && b.paymentMethod === 'PayNow';
       if (isUnpaid) unpaid.push(b.name);
-      return `- ${b.name}: $${Number(b.totalCollected || 0).toFixed(2)} (${b.paymentMethod || '?'}${isUnpaid ? ', unpaid' : ''})`;
+      const mine = ['personal', 'cash'].includes(paidToOf(b));
+      if (mine) { toMe += b.totalCollected || 0; toMeN++; }
+      return `- ${b.name}: $${Number(b.totalCollected || 0).toFixed(2)} (${b.paymentMethod || '?'}${mine ? ' to me' : ''}${isUnpaid ? ', unpaid' : ''})`;
     });
     let msg = `*ShredRite Day Summary - ${formatDateStr(today, { weekday: 'short', day: 'numeric', month: 'short' })}*\n\n`;
     msg += `Collections: ${jobs.length}\nWeight: ${totalKg.toFixed(1)} kg\nCollected: $${totalCollected.toFixed(2)}\n\n`;
+    if (toMeN) msg += `*Paid to me, not ShredRite: $${toMe.toFixed(2)} (${toMeN} job${toMeN === 1 ? '' : 's'})*\nThis is company money. Transfer it to ShredRite.\n\n`;
     msg += lines.join('\n');
     if (unpaid.length) msg += `\n\nTo chase: ${unpaid.join(', ')}`;
     window.open(`https://wa.me/6583831987?text=${encodeURIComponent(msg)}`, '_blank');
@@ -9604,7 +9914,8 @@ onReady(setupPTR);
    ══════════════════════════════════════════════════════════════ */
 const STAFF_DEFAULT_RATE = 20;
 const STAFF_TASKS = ['Collections', 'Shredding', 'Sorting & packing', 'Admin', 'Other'];
-const STAFF_PAY_VIA = ['PayNow', 'Cash', 'Bank transfer'];
+// Whose money paid the staff. Anything not from ShredRite counts as a company cost Hambali paid himself.
+const STAFF_PAY_VIA = ['PayNow from ShredRite', 'PayNow from Hambali', 'Cash from Hambali'];
 const STAFF_DAY_TARGET_MIN = 8 * 60;   // the ring fills over an 8-hour day
 const STAFF_RING_R = 52;
 let stWeekOffset = 0, stSelDay = null, stTicker = null, stTask = null, stEditingId = null, stDoneId = null;
@@ -10228,8 +10539,9 @@ function renderPayModal() {
     <div class="st-paytotal"><span id="st-pay-count"></span><span id="st-pay-sum"></span></div>
     <div class="form-row" style="margin-top:4px;">
       <div class="form-group"><label class="form-label">Paid on</label><input type="date" class="form-input" id="st-pay-date" value="${localDateStr()}"></div>
-      <div class="form-group"><label class="form-label">Paid via</label><select class="form-input" id="st-pay-via">${STAFF_PAY_VIA.map(v => `<option>${v}</option>`).join('')}</select></div>
+      <div class="form-group"><label class="form-label">Paid via</label><select class="form-input" id="st-pay-via" onchange="document.getElementById('st-pay-flag').classList.toggle('hidden', !staffPaidByMe(this.value))">${STAFF_PAY_VIA.map(v => `<option>${v}</option>`).join('')}</select></div>
     </div>
+    <div id="st-pay-flag" class="owner-flag hidden">Paid from your own money: this is logged as a company cost you paid, so it comes off the company money you hold.</div>
     <label class="st-check"><input type="checkbox" id="st-pay-expense" checked>
       <span>Also add this pay to <b>ShredRite expenses</b> (Labour &amp; Works), one line per month worked, so profit includes it. Untick if you enter wages there yourself.</span></label>
     <div style="display:flex;gap:8px;margin-top:4px;">
