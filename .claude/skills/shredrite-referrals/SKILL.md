@@ -9,7 +9,7 @@ Three ways ShredRite grows through other people: customers telling family, mosqu
 
 ## Get the facts first
 
-1. Read what already exists in the app (`index.html`): discount codes, which codes are mosque partnership codes, and the give-back rule (shown in the Revenue report under Referral Give-Back).
+1. Find what already exists: discount codes, which codes are mosque partnership codes, and the give-back rule (shown in the Revenue report under Referral Give-Back). Get these from the ShredRite app. In a session that has the app's code (`index.html` in the GitHub repo pineclose1008/shredrite-app), read it there; in chat, ask Hambali for a screenshot of the Revenue report or the numbers.
 2. Ask Hambali what is not in the app: which partners are active, what he has already tried, and how many bookings each code brought.
 3. Mark unknowns as MISSING. Never invent a referral rate or a reward amount.
 

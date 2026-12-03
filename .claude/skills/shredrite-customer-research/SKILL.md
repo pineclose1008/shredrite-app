@@ -10,7 +10,7 @@ Turn what customers have already said into things he can use: reasons people boo
 ## What to work from
 
 - WhatsApp enquiries and replies he pastes or screenshots.
-- Comments and messages under his reels, posts and ads.
+- Comments and messages under his reels, posts and ads. `shredrite-instagram-engagement` sorts these when the job is to reply; this skill is for learning from them.
 - Reviews.
 - Booking patterns in the app: customer type, area, kg, repeat customers, discount codes.
 - What he remembers customers saying at the door. Note these as recalled, not quoted.
@@ -43,7 +43,7 @@ Ask for whichever he has. If there is very little, say so and ask for more befor
 - This is personal data under the PDPA. Keep names, phone numbers and addresses out of anything written down or shared; use "a daughter in Tampines" style descriptions.
 - Never put a real customer's story or words into a film, post or ad without their permission. Flag which stories need a yes.
 - Do not contact customers. Hambali does that himself.
-- Nothing from here goes into the repo or any public file.
+- Nothing from here goes into the GitHub repo (it is public) or any public file.
 
 ## Output
 

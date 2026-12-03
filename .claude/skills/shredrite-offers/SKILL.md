@@ -13,7 +13,7 @@ This skill decides what is offered. The words and pictures that carry it belong 
 
 Never guess a price, fee, weight or count. Before proposing anything:
 
-1. Read the current fees, discount codes and give-back rules from the app (`index.html` in this repo: booking fee, service charge by weight, frames, discount codes, the Referral Give-Back section).
+1. Get the current fees, discount codes and give-back rules (booking fee, service charge by weight, frames, discount codes, Referral Give-Back) from the ShredRite app. In a session that has the app's code (`index.html` in the GitHub repo pineclose1008/shredrite-app), read it there; in chat, ask Hambali for a screenshot of the Revenue report or the numbers.
 2. Ask Hambali for anything the app does not show: what a typical collection earns and costs, how many collections a week he can do, what customers say when they do not book.
 3. Mark anything still unknown as MISSING. Do not estimate it.
 
