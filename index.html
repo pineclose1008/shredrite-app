@@ -1340,6 +1340,15 @@ textarea.form-input {
 /* ── Assign: morning / afternoon groups ──────────────────── */
 .assign-slot-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 14px 0 8px; padding: 8px 12px; border-radius: var(--radius-sm); font-size: 13px; font-weight: 700; }
 .assign-slot-head:first-child { margin-top: 0; }
+.assign-slot-head.day { background: #EEF2F8; color: var(--navy); align-items: flex-start; }
+.assign-maps { display: flex; flex-wrap: wrap; gap: 4px 12px; justify-content: flex-end; }
+.plan-lock { background: #EEF6F1; border: 1px solid #CFE6D8; color: #1B5E3A; border-radius: var(--radius-sm); padding: 8px 10px; font-size: 12px; line-height: 1.45; margin: 0 0 8px; }
+.plan-lock.warn { background: #FFF4E5; border-color: #F5C98B; color: #8A4B00; }
+.stop-note { font-size: 11px; color: var(--grey-400); margin-top: 2px; }
+.stop-note.new { color: #8A4B00; font-weight: 700; }
+.assign-card.fresh { border-style: dashed; border-color: #F5C98B; }
+.assign-actions .replan { background: #fff; color: #B26A00; border-color: #B26A00; }
+.assign-actions.second { margin-top: -2px; }
 .assign-slot-head.am { background: #FFF6DD; color: #7A5A00; }
 .assign-slot-head.pm { background: #E7EEF9; color: #1B2A4A; }
 .assign-slot-head em { font-style: normal; font-weight: 500; opacity: .8; margin-left: 4px; }
@@ -1570,9 +1579,9 @@ textarea.form-input {
               Assign Times
             </button>
           </div>
-          <button class="btn-primary" onclick="autoPlanForDate()" style="margin-top:8px;background:#1B5E3A;display:flex;align-items:center;justify-content:center;gap:6px;font-size:13px;">
+          <button class="btn-primary" id="btn-autoplan-home" onclick="autoPlanForDate()" style="margin-top:8px;background:#1B5E3A;display:flex;align-items:center;justify-content:center;gap:6px;font-size:13px;">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>
-            Auto Plan (best order + arrival times)
+            <span id="btn-autoplan-label">Auto Plan (best order + arrival times)</span>
           </button>
           <div class="rs-summary" id="rs-home-summary" onclick="toggleRouteSettings()"></div>
           <div class="rs-box hidden" id="rs-home"></div>
@@ -2538,7 +2547,7 @@ textarea.form-input {
     <h3>Reschedule</h3>
     <div class="form-group">
       <label class="form-label">New Date</label>
-      <input type="date" class="form-input" id="rs-date">
+      <input type="date" class="form-input" id="rs-date" onchange="onRsDateChange()">
     </div>
     <div class="form-group">
       <label class="form-label">New Time</label>
@@ -2684,7 +2693,7 @@ const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzrdWc8I7v6OKdR
 // new deploys never arrive on their own. The app polls GitHub Pages for a
 // newer build and offers a one-tap refresh (never auto-reloads, so an
 // in-progress collection is never lost).
-const APP_VERSION = '2026-12-03.1';
+const APP_VERSION = '2026-12-08.1';
 
 function showUpdateBanner() {
   if (document.getElementById('update-banner')) return;
@@ -2955,9 +2964,12 @@ function refreshLoadedDay() {
   renderRouteSummaryNames();
 }
 function renderRouteSummaryNames() {
-  document.getElementById('route-summary-names').innerHTML = routeDatePickups.map((b, i) =>
-    `${i + 1}. ${esc(b.name)} <span style="color:var(--grey-300);">${b.time ? formatTime(b.time) : 'no time'}</span>${b.availableFrom ? ` <span style="color:#8A4B00;font-weight:600;">(from ${formatTime(b.availableFrom)})</span>` : ''}`
+  const st = planState(routeDatePickups);
+  document.getElementById('route-summary-names').innerHTML = dayOrder(routeDatePickups).map((b, i) =>
+    `${i + 1}. ${esc(b.name)} <span style="color:var(--grey-300);">${st.saved && !st.inPlan(b) ? 'new, no time yet' : b.time ? formatTime(b.time) : 'no time'}</span>${b.availableFrom ? ` <span style="color:#8A4B00;font-weight:600;">(from ${formatTime(b.availableFrom)})</span>` : ''}`
   ).join('<br>');
+  const lbl = document.getElementById('btn-autoplan-label');
+  if (lbl) lbl.textContent = st.saved ? 'Open saved plan (times stay as saved)' : 'Auto Plan (best order + arrival times)';
 }
 
 function planRouteForDate() {
@@ -2965,29 +2977,18 @@ function planRouteForDate() {
     toast('Load a date first');
     return;
   }
-
-  const stops = slotSort(routeDatePickups).map(mapsAddr);
-
-  const set = autoPlanSettings();
-  const origin = encodeURIComponent(autoPlanStartAddress());
-  const back = set.start === 'here' ? encodeURIComponent(placeAddr(set.pmEnd, set.pmEndOther)) : origin;
-  const url = 'https://www.google.com/maps/dir/' + origin + '/' + stops.join('/') + '/' + back;
-  window.open(url, '_blank');
+  const parts = routeMapsLinks(dayOrder(routeDatePickups));
+  window.open(parts[0].url, '_blank');
+  if (parts.length > 1) toast('Google Maps takes 9 customers at a time. The next part is on Assign Times');
 }
 
 function openAssignTimesForDate() {
+  refreshLoadedDay();
   if (routeDatePickups.length === 0) {
     toast('Load a date first');
     return;
   }
-
-  assignList = slotSort([...routeDatePickups]);
-  assignList = applyPins(assignList);
-  autoPlanLast = null;
-  document.getElementById('assign-list').innerHTML = '';   // times come from the bookings, not the last visit
-  renderAssignList();
-  renderAutoPlanPanel();
-  showPage('assign');
+  showDayPlan(routeDatePickups);
 }
 
 /* ── Auto plan ────────────────────────────────────────────────
@@ -3060,7 +3061,7 @@ function showHereStatus() {
 // Read the location now if a start is set to it and there is no recent reading
 function kickHere() {
   const s = autoPlanSettings();
-  if (s.start !== 'here' && s.pmStart !== 'here') return;
+  if (s.start !== 'here') return;
   if (herePending || (hereFix && Date.now() - hereFix.at < 120000)) return;
   locateHere().catch(() => {});   // shown under the setting; Auto Plan reports it too
 }
@@ -3071,19 +3072,13 @@ function autoPlanSettings() {
   const place = (v, dflt, extra) => (AUTOPLAN_STARTS[v] || v === 'other' || (extra || []).includes(v)) ? v : dflt;
   const start = place(s.start, 'home', ['here']);
   const backTo = start === 'here' ? 'home' : start;   // a route never ends at "current location"
-  // Until 2026-10-19 there was one switch: carry on from the last morning
-  // stop (default) or go back to the start point. It maps onto the morning's end.
-  const back = s.pmFrom === 'start';
+  // One route for the whole day since 8 Dec 2026. Before that the day was a
+  // morning and an afternoon route; the afternoon's end becomes the day's end.
+  const end = place(s.end != null ? s.end : s.pmEnd, backTo, ['last']);
   return {
     perStop: s.perStop != null ? s.perStop : 15,
-    // Morning
     start, startOther: s.startOther || '', leave: s.leave || '09:00',
-    amEnd: place(s.amEnd, back ? backTo : 'carry', ['carry']),
-    amEndOther: s.amEndOther != null ? s.amEndOther : (back ? s.startOther || '' : ''),
-    // Afternoon ('morning' = wherever the morning ends; blank leave = reach the first door at 12:00)
-    pmStart: place(s.pmStart, 'morning', ['morning', 'here']), pmStartOther: s.pmStartOther || '',
-    pmEnd: place(s.pmEnd, backTo), pmEndOther: s.pmEndOther != null ? s.pmEndOther : (start === 'other' ? s.startOther || '' : ''),
-    pmLeave: /^\d{2}:\d{2}$/.test(s.pmLeave || '') ? s.pmLeave : ''
+    end, endOther: s.endOther != null ? s.endOther : (s.pmEndOther != null ? s.pmEndOther : (start === 'other' ? s.startOther || '' : ''))
   };
 }
 function saveAutoPlanSettings(patch) {
@@ -3099,7 +3094,7 @@ function placeAddr(key, other) {
   return /singapore/i.test(text) ? text : text + ' Singapore';
 }
 function placeShort(key, other) {
-  return { home: 'Home', unit: 'Unit', carry: 'carry on', morning: 'morning end', here: HERE_LABEL }[key] || String(other || '').trim() || 'other address';
+  return { home: 'Home', unit: 'Unit', last: 'last customer', here: HERE_LABEL }[key] || String(other || '').trim() || 'other address';
 }
 async function resolvePlace(key, other, what) {
   if (AUTOPLAN_STARTS[key]) return AUTOPLAN_STARTS[key];
@@ -3113,35 +3108,27 @@ async function resolvePlace(key, other, what) {
   if (!ll) throw new Error('Could not find the ' + what + ' address on the map');
   return { label: text, addr: placeAddr('other', text), ll };
 }
-// The day's two routes as places. A null end means the route finishes at its
-// last stop; 'lastAm' means the last morning stop.
-function routeEnds(set, hasAm, hasPm) {
+// The day's route as places: where it starts, and where it ends (null: at the last customer)
+function routeEnds(set) {
   const P = (key, other) => ({ key, other });
-  const amStart = P(set.start, set.startOther);
-  // "Carry on" only applies when an afternoon follows; otherwise back to the
-  // start (Home when the start is the current location)
-  const backTo = set.start === 'here' ? P('home', '') : amStart;
-  const amEnd = set.amEnd === 'carry' ? (hasPm ? null : backTo) : P(set.amEnd, set.amEndOther);
-  const pmStart = set.pmStart === 'morning' ? (hasAm ? (amEnd || 'lastAm') : amStart) : P(set.pmStart, set.pmStartOther);
-  return { amStart, amEnd, pmStart, pmEnd: P(set.pmEnd, set.pmEndOther) };
+  return { start: P(set.start, set.startOther), end: set.end === 'last' ? null : P(set.end, set.endOther) };
 }
+
 
 /* ── The settings form: shown on the home page and in the plan panel ── */
 const RS_FIELDS = [
-  { kind: 'amStart', key: 'start', other: 'startOther', label: 'Start' },
-  { kind: 'amEnd', key: 'amEnd', other: 'amEndOther', label: 'End' },
-  { kind: 'pmStart', key: 'pmStart', other: 'pmStartOther', label: 'Start' },
-  { kind: 'pmEnd', key: 'pmEnd', other: 'pmEndOther', label: 'End' }
+  { kind: 'start', key: 'start', other: 'startOther', label: 'Start' },
+  { kind: 'end', key: 'end', other: 'endOther', label: 'End' }
 ];
 function placeOptions(kind) {
   const o = [];
-  if (kind === 'pmStart') o.push(['morning', 'Where the morning ends']);
   Object.keys(AUTOPLAN_STARTS).forEach(k => o.push([k, AUTOPLAN_STARTS[k].label]));
-  if (kind === 'amStart' || kind === 'pmStart') o.push(['here', HERE_LABEL]);
+  if (kind === 'start') o.push(['here', HERE_LABEL]);
   o.push(['other', 'Other address...']);
-  if (kind === 'amEnd') o.push(['carry', 'Carry on to the afternoon']);
+  if (kind === 'end') o.push(['last', 'Finish at the last customer']);
   return o;
 }
+
 function renderRouteSettings(boxId) {
   const box = document.getElementById(boxId);
   if (!box) return;
@@ -3149,16 +3136,13 @@ function renderRouteSettings(boxId) {
   const field = f => `<div class="rs-row"><label for="${boxId}-${f.kind}">${f.label}</label>
       <select id="${boxId}-${f.kind}" onchange="onRouteSetting('${boxId}')">${placeOptions(f.kind).map(([v, l]) => `<option value="${v}" ${set[f.key] === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>
     <input id="${boxId}-${f.kind}-other" class="rs-other ${set[f.key] === 'other' ? '' : 'hidden'}" placeholder="Postal code or address" value="${stAttr(set[f.other])}" onchange="onRouteSetting('${boxId}')">
-    ${f.kind === 'amStart' || f.kind === 'pmStart' ? `<div id="${boxId}-${f.kind}-here" class="rs-hint rs-here ${set[f.key] === 'here' ? '' : 'hidden'}"></div>` : ''}`;
+    ${f.kind === 'start' ? `<div id="${boxId}-${f.kind}-here" class="rs-hint rs-here ${set[f.key] === 'here' ? '' : 'hidden'}"></div>` : ''}`;
   box.innerHTML = `
-    <div class="rs-slot am"><div class="rs-title">Morning<em>9am to 12pm</em></div>
-      ${field(RS_FIELDS[0])}${field(RS_FIELDS[1])}
+    <div class="rs-slot am"><div class="rs-title">The day's route<em>every customer, one route</em></div>
+      ${field(RS_FIELDS[0])}
       <div class="rs-row"><label for="${boxId}-leave">Leave at</label><input type="time" id="${boxId}-leave" value="${set.leave}" onchange="onRouteSetting('${boxId}')"></div>
-    </div>
-    <div class="rs-slot pm"><div class="rs-title">Afternoon<em>12pm to 4pm</em></div>
-      ${field(RS_FIELDS[2])}${field(RS_FIELDS[3])}
-      <div class="rs-row"><label for="${boxId}-pmleave">Leave at</label><input type="time" id="${boxId}-pmleave" value="${set.pmLeave}" onchange="onRouteSetting('${boxId}')"></div>
-      <div class="rs-hint">Leave the time blank to reach the first afternoon door at 12:00.</div>
+      ${field(RS_FIELDS[1])}
+      <div class="rs-hint">Customers are visited in the best order, whatever slot they booked. Set a "free from" time on a customer who cannot be visited earlier.</div>
     </div>
     <div class="rs-row wide"><label for="${boxId}-perstop">Minutes at each stop</label><input type="number" id="${boxId}-perstop" min="0" step="5" inputmode="numeric" value="${set.perStop}" onchange="onRouteSetting('${boxId}')"></div>`;
   showHereStatus();
@@ -3177,7 +3161,6 @@ function onRouteSetting(boxId) {
     if (here) here.classList.toggle('hidden', sel.value !== 'here');
   });
   patch.leave = g('leave').value || '09:00';
-  patch.pmLeave = g('pmleave').value || '';
   patch.perStop = Math.max(0, parseInt(g('perstop').value, 10) || 0);
   saveAutoPlanSettings(patch);
   kickHere();
@@ -3192,8 +3175,7 @@ function renderRouteSummary() {
   const el = document.getElementById('rs-home-summary');
   if (!el) return;
   const s = autoPlanSettings(), open = !document.getElementById('rs-home').classList.contains('hidden');
-  el.innerHTML = `<span><b>Morning</b>${esc(placeShort(s.start, s.startOther))} &rarr; ${esc(placeShort(s.amEnd, s.amEndOther))}, ${s.leave}</span>
-    <span><b>Afternoon</b>${esc(placeShort(s.pmStart, s.pmStartOther))} &rarr; ${esc(placeShort(s.pmEnd, s.pmEndOther))}, ${s.pmLeave || 'by 12:00'}</span>
+  el.innerHTML = `<span><b>Route</b>${esc(placeShort(s.start, s.startOther))} at ${s.leave} &rarr; every customer &rarr; ${esc(placeShort(s.end, s.endOther))}</span>
     <span class="rs-edit">${open ? 'Done' : 'Edit'}</span>`;
 }
 // Redraw an open settings form from what is saved (used when a date is loaded)
@@ -3210,30 +3192,49 @@ function toggleRouteSettings() {
   renderRouteSummary();
 }
 
-// Morning (9am to 12pm) or afternoon (12pm to 4pm), from the booked time.
-// A customer only free from 12:00 or later is an afternoon stop whatever the
-// booked slot. Times are kept as HH:MM, so a plain string compare is safe.
-function slotOf(b) {
-  if (b && b.availableFrom && b.availableFrom >= '12:00') return 'pm';
-  if (!(b && b.time && b.time >= '12:00')) return 'am';
-  // A morning stop whose planned arrival ran past 12:00 is still a morning stop
-  const k = amKeep()[b.id];
-  return k && k.date === b.date && k.time === b.time ? 'am' : 'pm';
+/* ── Saved plans ──────────────────────────────────────────────
+   Once a day's times are saved they stay. Nothing re-plans a saved day by
+   itself: a cancelled customer just leaves a gap, and a new booking waits as
+   "new" until it is fitted in (which keeps every saved time) or the whole day
+   is re-planned on purpose. A day counts as saved when this phone saved its
+   times, or when most of its stops carry times other than the booking slots
+   (9:00 and 12:00), so a plan saved on another phone is kept as well. */
+const PLAN_KEY = 'sr_saved_plans';
+const SLOT_TIMES = ['09:00', '12:00'];
+function savedPlans() { return safeParse(PLAN_KEY, {}) || {}; }
+function rememberPlan(date, stops) {
+  const all = savedPlans(), today = localDateStr();
+  Object.keys(all).forEach(d => { if (d < today) delete all[d]; });
+  const times = {};
+  stops.forEach(x => { if (x.time) times[x.id] = x.time; });
+  all[date] = { at: Date.now(), times };
+  safeStore.setItem(PLAN_KEY, JSON.stringify(all));
 }
-// Morning stops saved with a planned time past 12:00, kept on this phone:
-// { id: { date, time } }. Only that exact saved time counts, so changing the
-// time any other way (Edit, Reschedule, typing a new one) lets it go.
-let amKeepCache = null;
-function amKeep() {
-  if (!amKeepCache) amKeepCache = safeParse('sr_am_keep', {}) || {};
-  return amKeepCache;
+// For the stops of one date: whether the day has a saved plan, and which stops are in it
+function planState(stops) {
+  const date = stops.length ? stops[0].date : '';
+  const mine = date ? savedPlans()[date] : null;
+  const timed = b => !!b.time && !SLOT_TIMES.includes(b.time);
+  // A customer whose saved time is before the time they are free needs a new one
+  const tooEarly = b => !!(b.availableFrom && b.time && b.time < b.availableFrom);
+  const kept = b => {
+    if (!b.time || tooEarly(b)) return false;
+    if (mine) return mine.times[b.id] === b.time || (b.id in mine.times && timed(b));
+    return timed(b);
+  };
+  const saved = (!!mine && stops.some(kept)) || stops.filter(timed).length >= Math.max(2, Math.ceil(stops.length / 2));
+  return { saved, inPlan: b => saved && kept(b), tooEarly };
 }
-function saveAmKeep(keep) {
-  const today = localDateStr();
-  Object.keys(keep).forEach(id => { if (!keep[id] || keep[id].date < today) delete keep[id]; });
-  amKeepCache = keep;
-  safeStore.setItem('sr_am_keep', JSON.stringify(keep));
+// The order to show a day in: a saved plan by its saved times, with anything
+// not in it at the end; otherwise by time, with pinned stops at their places
+function dayOrder(stops) {
+  const st = planState(stops), byTime = (a, b) => (a.time || '').localeCompare(b.time || '');
+  if (st.saved) return stops.filter(st.inPlan).sort(byTime).concat(stops.filter(b => !st.inPlan(b)));
+  return applyPins(stops.slice().sort(byTime));
 }
+// A planned arrival time belongs to its day: on another day the booking goes back to its slot
+function slotForNewDay(t) { return !t || SLOT_TIMES.includes(t) ? t : (t < '12:00' ? '09:00' : '12:00'); }
+
 
 // The "available from" field on New Booking ('b') and Edit ('e')
 function onAvailChange(px, booking) {
@@ -3246,7 +3247,7 @@ function onAvailChange(px, booking) {
       if (v >= '12:00' && slotSel.value !== '12:00') { slotSel.value = '12:00'; note = 'Moved to the afternoon slot, since the customer is only free from ' + formatTime(v) + '. '; }
       else if (v < '12:00' && !slotSel.value) slotSel.value = '09:00';
     } else if (booking && v >= '12:00' && !(booking.time >= '12:00')) {
-      note = 'This makes it an afternoon stop. ';
+      note = '';
     }
   }
   hint.textContent = note + 'Auto Plan never arrives before this time.';
@@ -3260,7 +3261,7 @@ function availChip(b) { return b && b.availableFrom ? `<span class="avail-chip">
 /* Route planning: the "free from" tag on each stop card. Tapping it sets the
    earliest time that customer can be visited, saved to the booking (and the
    sheet) exactly like "Available from" on Edit; Auto Plan never arrives
-   before it, and a time from 12:00 makes it an afternoon stop. */
+   before it. */
 const CLOCK_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
 function availTag(b) {
   const set = !!b.availableFrom;
@@ -3280,7 +3281,9 @@ function openStopAvail(id) {
   const b = assignList.find(x => x.id === id) || findBooking(id);
   if (!b) { toast('Booking not found'); return; }
   stopAvailId = id;
-  document.getElementById('sa-customer').textContent = b.name + ', booked for the ' + (b.time && b.time >= '12:00' ? 'afternoon (12pm to 4pm)' : 'morning (9am to 12pm)');
+  const when = !b.time ? '' : !SLOT_TIMES.includes(b.time) ? ', planned for ' + formatTime(b.time)
+    : b.time === '12:00' ? ', booked 12pm to 4pm' : ', booked 9am to 12pm';
+  document.getElementById('sa-customer').textContent = b.name + when;
   document.getElementById('sa-time').value = b.availableFrom || '';
   document.getElementById('sa-remove').classList.toggle('hidden', !b.availableFrom);
   onStopAvailInput();
@@ -3293,13 +3296,11 @@ function closeStopAvail() {
 function onStopAvailInput() {
   const b = assignList.find(x => x.id === stopAvailId) || findBooking(stopAvailId);
   const v = document.getElementById('sa-time').value;
-  const bookedPm = !!(b && b.time && b.time >= '12:00');
-  let note = 'No limit: Auto Plan can arrive any time in the slot.';
+  let note = 'No limit: Auto Plan can arrive any time.';
   if (v) {
     note = 'Auto Plan will not arrive before ' + formatTime(v) + '.';
-    if (v >= '12:00' && !bookedPm) note += ' This makes it an afternoon stop.';
-    else if (v < '12:00' && !bookedPm && b && slotOf(b) === 'pm') note += ' This puts it back in the morning.';
-    if (v >= '16:00') note += ' That is after the afternoon slot ends at 4pm.';
+    if (b && b.time && b.time < v && planState(dayPickups(b.date)).inPlan(b))
+      note += ' Their saved time (' + formatTime(b.time) + ') is earlier, so they will need a new one: tap Fit in after saving this.';
   }
   document.getElementById('sa-hint').textContent = note;
 }
@@ -3313,8 +3314,6 @@ async function saveStopAvail(forced) {
   if (!booking) { toast('Booking not found'); return; }
   const before = (shown || booking).availableFrom || '';
   if (value === before) return;
-  const wasSlot = slotOf(shown || booking);
-  const nowSlot = slotOf(Object.assign({}, shown || booking, { availableFrom: value }));
 
   // Everywhere the app holds this booking: storage, the day's list, the planning list
   const each = fn => {
@@ -3335,16 +3334,11 @@ async function saveStopAvail(forced) {
   const toSheet = !!(booking.row && SYNC_ENABLED);
   each(x => { x.availableFrom = value; if (toSheet) x.availPending = Date.now(); else delete x.availPending; });
 
-  // A stop that changes between morning and afternoon leaves its pin behind
-  let unpinned = false;
-  if (nowSlot !== wasSlot) {
-    const pins = getPins();
-    if (pins[id]) { delete pins[id]; savePins(pins); unpinned = true; }
-  }
   redraw();
-  const moved = nowSlot === wasSlot ? '' : nowSlot === 'pm' ? ', now an afternoon stop' : ', back in the morning';
-  toast(value ? 'Free from ' + formatTime(value) + moved + (unpinned ? ' (pin removed)' : '') + '. Tap Auto Plan to plan around it'
-              : 'Time limit removed' + moved + '. Tap Auto Plan to re-plan');
+  const day = planState(dayPickups(booking.date)), now = findBooking(id) || booking;
+  toast(!value ? 'Time limit removed'
+    : day.saved && day.tooEarly(now) ? 'Free from ' + formatTime(value) + '. Their saved time is earlier: tap Fit in to give them a new one'
+    : 'Free from ' + formatTime(value) + (day.saved ? '. Saved times are unchanged' : '. Tap Auto Plan to plan around it'));
 
   if (!toSheet) {
     // Not in the sheet yet: its waiting save carries the new time
@@ -3379,27 +3373,37 @@ async function saveStopAvail(forced) {
     toast('Time saved on this phone. It reaches the sheet when the connection is back');
   }
 }
-function slotSort(list) { return list.filter(b => slotOf(b) === 'am').concat(list.filter(b => slotOf(b) === 'pm')); }
+
+
 function mapsAddr(b) {
   let addr = String(b.address || '').replace(/\n/g, ' ').replace(/\s+/g, ' ').trim();
   if (!/singapore/i.test(addr)) addr += ' Singapore';
   return encodeURIComponent(addr);
 }
-// Google Maps links for each slot, in the order the stops are listed
-function slotMapsLinks(list) {
-  const am = list.filter(b => slotOf(b) === 'am'), pm = list.filter(b => slotOf(b) === 'pm');
-  const r = routeEnds(autoPlanSettings(), am.length > 0, pm.length > 0);
+// Google Maps links for the day, in the order the stops are listed. Google
+// Maps takes at most 10 points a route (start and end included), so a longer
+// day opens in parts, each starting at the last customer of the part before.
+function routeMapsLinks(list) {
+  const ends = routeEnds(autoPlanSettings());
   const enc = p => encodeURIComponent(placeAddr(p.key, p.other));
-  const dir = parts => 'https://www.google.com/maps/dir/' + parts.join('/');
-  return {
-    am: am.length ? dir([enc(r.amStart)].concat(am.map(mapsAddr), r.amEnd ? [enc(r.amEnd)] : [])) : '',
-    pm: pm.length ? dir([r.pmStart === 'lastAm' ? mapsAddr(am[am.length - 1]) : enc(r.pmStart)].concat(pm.map(mapsAddr), [enc(r.pmEnd)])) : ''
-  };
+  const dests = list.map(b => ({ a: mapsAddr(b) })).concat(ends.end ? [{ a: enc(ends.end), end: true }] : []);
+  const parts = [];
+  for (let k = 0; k < dests.length; k += 9) {
+    const group = dests.slice(k, k + 9), stopsIn = group.filter(d => !d.end).length;
+    parts.push({ url: 'https://www.google.com/maps/dir/' + [k ? dests[k - 1].a : enc(ends.start)].concat(group.map(d => d.a)).join('/'),
+      first: k + 1, last: k + stopsIn, onlyEnd: !stopsIn });
+  }
+  return parts;
+}
+function mapsLinksHtml(parts) {
+  const end = placeShort(autoPlanSettings().end, autoPlanSettings().endOther);
+  return parts.map((p, k) => `<a id="assign-link-${k}" href="${p.url}" target="_blank" rel="noopener">${parts.length === 1 ? 'Route in Maps' : p.onlyEnd ? 'Back to ' + esc(end) : 'Stops ' + p.first + (p.last > p.first ? '&ndash;' + p.last : '')} &rarr;</a>`).join('');
 }
 function updateSlotLinks() {
-  const links = slotMapsLinks(assignList);
-  ['am', 'pm'].forEach(k => { const a = document.getElementById('assign-link-' + k); if (a && links[k]) a.href = links[k]; });
+  const el = document.getElementById('assign-maps');
+  if (el) el.innerHTML = mapsLinksHtml(routeMapsLinks(assignList));
 }
+
 
 // The morning's start as a Maps address, without looking anything up
 function autoPlanStartAddress() {
@@ -3608,28 +3612,41 @@ function planRoute(o) {
 const toHHMM = m => { m = Math.round(m); return String(Math.floor(m / 60) % 24).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); };
 
 // opts.keepOrder: leave the order on screen exactly as it is and only work out the times
+// When the route leaves: the set time, or now when planning today after it
+function departMinutes(set, date) {
+  let m = toMin(set.leave || '09:00');
+  if (date === localDateStr()) {
+    const d = new Date();
+    m = Math.max(m, Math.ceil((d.getHours() * 60 + d.getMinutes()) / 5) * 5);
+  }
+  return m;
+}
+
+// opts.keepOrder: work out the times for the order on screen, as it is
+// opts.fitNew: keep every saved time and fit only the new stops in
+// opts.replan: plan the whole day again, even though it has a saved plan
 async function autoPlanForDate(opts) {
   opts = opts || {};
   refreshLoadedDay();
   if (routeDatePickups.length === 0) { toast('Load a date first'); return; }
-  const set = autoPlanSettings();
+  const state = planState(routeDatePickups);
+  if (state.saved && !opts.keepOrder && !opts.fitNew && !opts.replan) {
+    // A saved day is never re-planned by itself: show the saved plan
+    openAssignTimesForDate();
+    const n = routeDatePickups.filter(b => !state.inPlan(b)).length;
+    toast('This day has a saved plan, so the times stay as they are' + (n ? '. ' + n + ' new to fit in' : ''));
+    return;
+  }
+  const set = autoPlanSettings(), date = routeDatePickups[0].date;
   document.getElementById('sync-overlay').style.display = 'flex';
   try {
     const stops = routeDatePickups.slice();
-    const hasAm = stops.some(b => slotOf(b) === 'am'), hasPm = stops.some(b => slotOf(b) === 'pm');
-    const ends = routeEnds(set, hasAm, hasPm);
-    // Every start and end place first: a bad "other" address stops here, before any lookups
-    const places = [], placeAt = new Map();
-    const want = async (p, what) => {
-      if (!p || p === 'lastAm') return null;
-      const k = p.key === 'other' ? 'other:' + String(p.other || '').trim().toLowerCase() : p.key;
-      if (!placeAt.has(k)) { places.push(await resolvePlace(p.key, p.other, what)); placeAt.set(k, places.length - 1); }
-      return placeAt.get(k);
-    };
-    const iAmStart = hasAm ? await want(ends.amStart, 'morning start') : null;
-    const iAmEnd = hasAm ? await want(ends.amEnd, 'morning end') : null;
-    let iPmStart = hasPm ? await want(ends.pmStart, 'afternoon start') : null;
-    const iPmEnd = hasPm ? await want(ends.pmEnd, 'afternoon end') : null;
+    const ends = routeEnds(set);
+    // The start and end first: a bad "other" address stops here, before any lookups
+    const places = [];
+    const want = async (p, what) => { if (!p) return null; places.push(await resolvePlace(p.key, p.other, what)); return places.length - 1; };
+    const iStart = await want(ends.start, 'start');
+    const iEnd = await want(ends.end, 'end');
 
     const pts = await geocodeInTurn(stops);
     const found = stops.map((b, i) => ({ b, ll: pts[i] })).filter(x => x.ll);
@@ -3643,52 +3660,66 @@ async function autoPlanForDate(opts) {
     if (j.code !== 'Ok') throw new Error('Could not get drive times');
     const dur = j.durations, base = places.length;
 
-    // Two separate routes, each in its own best order, never interleaved. A
-    // customer's "available from" time is a hard start: the plan waits (or
-    // leaves later) rather than knock early. Afternoon doors are never before 12:00.
-    const am = [], pm = [];
-    found.forEach((x, i) => (slotOf(x.b) === 'am' ? am : pm).push(base + i));
     const per = Number(set.perStop || 0), leg = (a, b) => dur[a][b] * TRAFFIC_PAD / 60, stopOf = i => found[i - base].b;
     const avail = i => stopOf(i).availableFrom ? toMin(stopOf(i).availableFrom) : 0;
-    // Stops that must sit in a set place: the pinned ones, or every stop when keeping the order
-    const seatsOf = idxs => {
-      if (opts.keepOrder) {
-        const at = i => assignList.findIndex(b => b.id === stopOf(i).id);
-        return new Map(idxs.slice().sort((x, y) => at(x) - at(y)).map((i, k) => [i, k]));
+    const depart0 = departMinutes(set, date);
+    const all = found.map((x, k) => base + k);
+    let plan, stats, fitted = [], appended = [];
+
+    if (opts.fitNew) {
+      // Saved customers keep their times. Each new one goes where it adds the
+      // least driving without making the next saved customer late; if it fits
+      // nowhere between them, after the last one.
+      const seq = all.filter(i => state.inPlan(stopOf(i))).sort((x, y) => stopOf(x).time.localeCompare(stopOf(y).time))
+        .map(i => ({ i, t: toMin(stopOf(i).time) }));
+      let fresh = all.filter(i => !state.inPlan(stopOf(i)));
+      if (!fresh.length) { toast('Nothing new to fit in'); return; }
+      while (fresh.length) {
+        let best = null;
+        fresh.forEach(f => {
+          for (let g = 0; g <= seq.length; g++) {
+            const p = g ? seq[g - 1] : null, q = g < seq.length ? seq[g] : null;
+            const from = p ? p.i : iStart, dep = p ? p.t + per : depart0;
+            const arr = dep + leg(from, f), eta = Math.ceil(Math.max(arr, avail(f)) / 5) * 5;
+            if (q && eta + per + leg(f, q.i) > q.t) continue;   // the next saved customer would be late
+            const after = q ? q.i : iEnd;
+            const extra = leg(from, f) + (after != null ? leg(f, after) - leg(from, after) : 0);
+            if (!best || extra < best.extra - 0.01) best = { f, g, eta, extra, wait: Math.max(0, avail(f) - arr) };
+          }
+        });
+        if (best.g === seq.length && seq.length) appended.push(stopOf(best.f)); else fitted.push(stopOf(best.f));
+        seq.splice(best.g, 0, { i: best.f, t: best.eta, fresh: true, wait: best.wait });
+        fresh = fresh.filter(f => f !== best.f);
       }
-      return new Map(idxs.filter(i => pinOf(stopOf(i))).map(i => [i, pinOf(stopOf(i)) - 1]));
-    };
-    const amR = planRoute({ from: iAmStart, stops: am, pins: seatsOf(am), to: iAmEnd, dur, per, earliest: avail, slotEnd: 12 * 60,
-      depart: () => toMin(set.leave) });
-    if (pm.length && iPmStart == null) iPmStart = amR.order.length ? amR.order[amR.order.length - 1] : iAmStart;   // the last morning stop
-    const ready = amR.order.length ? amR.finish : 0;
-    const pmEarliest = i => Math.max(12 * 60, avail(i));
-    const pmR = planRoute({ from: iPmStart, stops: pm, pins: seatsOf(pm), to: iPmEnd, dur, per, earliest: pmEarliest, slotEnd: 16 * 60,
-      // a set leave time, or in time for the first door; never before the morning is over
-      depart: first => set.pmLeave ? Math.max(toMin(set.pmLeave), ready) : Math.max(ready, pmEarliest(first) - leg(iPmStart, first)) });
+      plan = seq.map(x => ({ b: stopOf(x.i), eta: toHHMM(x.t), fresh: !!x.fresh, wait: Math.round(x.wait || 0) }));
+      const last = seq[seq.length - 1];
+      let drive = 0;
+      seq.forEach((x, k) => { drive += leg(k ? seq[k - 1].i : iStart, x.i); });
+      if (iEnd != null) drive += leg(last.i, iEnd);
+      stats = { depart: Math.floor((seq[0].t - leg(iStart, seq[0].i)) / 5) * 5, lastDoor: last.t + per,
+        finish: last.t + per + (iEnd != null ? leg(last.i, iEnd) : 0), drive };
+    } else {
+      // The whole day as one route, in its best order (or in the order on screen)
+      const onScreen = i => assignList.findIndex(b => b.id === stopOf(i).id);
+      const seats = opts.keepOrder
+        ? new Map(all.slice().sort((x, y) => onScreen(x) - onScreen(y)).map((i, k) => [i, k]))
+        : new Map(all.filter(i => pinOf(stopOf(i))).map(i => [i, pinOf(stopOf(i)) - 1]));
+      const R = planRoute({ from: iStart, stops: all, pins: seats, to: iEnd, dur, per, earliest: avail, slotEnd: Infinity, depart: () => depart0 });
+      plan = R.order.map((i, k) => ({ b: stopOf(i), eta: toHHMM(R.etas[k]), drive: Math.round(R.drives[k]), wait: Math.round(R.waits[k]) }));
+      stats = { depart: R.depart, lastDoor: R.lastDoor, finish: R.finish, drive: R.drive };
+    }
 
-    const plan = [];
-    [[amR, 'am'], [pmR, 'pm']].forEach(([R, slot]) => R.order.forEach((i, k) => plan.push({
-      b: stopOf(i), eta: toHHMM(R.etas[k]), drive: Math.round(R.drives[k]), wait: Math.round(R.waits[k]), slot,
-      late: R.etas[k] > (slot === 'am' ? 12 * 60 : 16 * 60)
-    })));
-    const lastAmName = amR.order.length ? stopOf(amR.order[amR.order.length - 1]).name : '';
     autoPlanLast = {
-      plan, lost, kept: !!opts.keepOrder, amCount: amR.order.length, pmCount: pmR.order.length,
-      amDrive: Math.round(amR.drive), pmDrive: Math.round(pmR.drive), driveTotal: Math.round(amR.drive + pmR.drive),
-      amLeave: amR.depart == null ? set.leave : toHHMM(amR.depart), amLeaveSet: set.leave,
-      amDoor: amR.lastDoor == null ? '' : toHHMM(amR.lastDoor), amEndAt: amR.finish == null ? '' : toHHMM(amR.finish),
-      pmLeave: pmR.depart == null ? '' : toHHMM(pmR.depart), pmFirst: (plan.find(p => p.slot === 'pm') || {}).eta || '',
-      finish: pmR.finish != null ? toHHMM(pmR.finish) : (amR.finish != null ? toHHMM(amR.finish) : ''),
-      amStartLabel: iAmStart != null ? places[iAmStart].label : '',
-      amEndLabel: iAmEnd != null ? places[iAmEnd].label : '',
-      pmStartLabel: iPmStart == null ? '' : iPmStart < base ? places[iPmStart].label : lastAmName + ' (last morning stop)',
-      pmEndLabel: iPmEnd != null ? places[iPmEnd].label : ''
+      mode: opts.fitNew ? 'fit' : opts.keepOrder ? 'keep' : 'full', plan, lost, fitted, appended,
+      count: plan.length, drive: Math.round(stats.drive),
+      leave: stats.depart == null ? set.leave : toHHMM(stats.depart), leaveSet: set.leave, fromNow: depart0 > toMin(set.leave),
+      lastDoor: stats.lastDoor == null ? '' : toHHMM(stats.lastDoor), finish: stats.finish == null ? '' : toHHMM(stats.finish),
+      startLabel: places[iStart].label, endLabel: iEnd != null ? places[iEnd].label : ''
     };
 
-    // Stops OneMap could not find stay in their own slot, at its end
-    const lostAm = lost.filter(b => slotOf(b) === 'am'), lostPm = lost.filter(b => slotOf(b) === 'pm');
-    if (!opts.keepOrder) assignList = applyPins(plan.filter(p => p.slot === 'am').map(p => p.b).concat(lostAm, plan.filter(p => p.slot === 'pm').map(p => p.b), lostPm));
+    // Stops the map could not find stay at the end with their current time
+    if (opts.fitNew) assignList = plan.map(p => p.b).concat(lost);
+    else if (!opts.keepOrder) assignList = applyPins(plan.map(p => p.b)).concat(lost);
     renderAssignList();
     const etaOf = new Map(plan.map(p => [p.b.id, p.eta]));
     assignList.forEach((b, i) => { const inp = document.getElementById('assign-time-' + i); if (inp && etaOf.has(b.id)) inp.value = etaOf.get(b.id); });
@@ -3707,37 +3738,50 @@ function renderAutoPlanPanel() {
   const box = document.getElementById('assign-autoplan');
   if (!autoPlanLast) { box.classList.add('hidden'); return; }
   const a = autoPlanLast, n = c => c + ' stop' + (c === 1 ? '' : 's');
-  const amLine = a.amCount
-    ? `<div><strong>Morning:</strong> leave ${esc(a.amStartLabel)} at <strong>${a.amLeave}</strong>, ${n(a.amCount)}, last one done around <strong>${a.amDoor}</strong>, ${a.amEndLabel ? 'back at ' + esc(a.amEndLabel) + ' around ' + a.amEndAt : 'then straight on to the afternoon'}. About ${a.amDrive} min driving.</div>` : '';
-  const pmLine = a.pmCount
-    ? `<div style="margin-top:3px;"><strong>Afternoon:</strong> leave ${esc(a.pmStartLabel)} at <strong>${a.pmLeave}</strong>, first door <strong>${a.pmFirst}</strong>, ${n(a.pmCount)}, ${a.pmEndLabel ? 'back at ' + esc(a.pmEndLabel) + ' around <strong>' + a.finish + '</strong>' : 'done around ' + a.finish}. About ${a.pmDrive} min driving.</div>` : '';
-  const lateAm = a.plan.filter(p => p.slot === 'am' && p.late), latePm = a.plan.filter(p => p.slot === 'pm' && p.late);
-  const late = (lateAm.length ? `<div style="color:#B26A00;margin-top:4px;">Past 12:00 in the morning: ${lateAm.map(p => esc(p.b.name) + ' ' + formatTime(p.eta)).join(', ')}. Think about moving a stop to the afternoon.</div>` : '')
-    + (latePm.length ? `<div style="color:#B26A00;margin-top:4px;">Past 4pm: ${latePm.map(p => esc(p.b.name) + ' ' + formatTime(p.eta)).join(', ')}.</div>` : '');
+  const savedDay = planState(routeDatePickups.length ? routeDatePickups : assignList).saved;
+  const title = a.mode === 'fit' ? 'Fitted in ' + n(a.fitted.length + a.appended.length) + '. Saved times unchanged'
+    : a.mode === 'keep' ? 'Times worked out for your order' : 'Auto-planned: every customer in one route';
+  const route = a.count ? `<div><strong>Route:</strong> leave ${esc(a.startLabel)} ${a.mode === 'fit' ? 'by' : 'at'} <strong>${a.leave}</strong>, ${n(a.count)}, last customer done around <strong>${a.lastDoor}</strong>${a.endLabel ? `, back at ${esc(a.endLabel)} around <strong>${a.finish}</strong>` : ''}. About ${a.drive} min of driving.</div>` : '';
+  const later = a.mode !== 'fit' && a.leave > a.leaveSet
+    ? `<div style="margin-top:2px;font-size:12px;">Leaves at ${a.leave} instead of ${a.leaveSet}: ${a.fromNow ? 'planned from now' : 'the first customer is not free earlier'}.</div>` : '';
+  const fit = a.mode === 'fit' ? `<div style="margin-top:4px;"><strong>New:</strong> ${a.plan.filter(p => p.fresh).map(p => esc(p.b.name) + ' ' + formatTime(p.eta)).join(', ')}.${a.appended.length
+    ? ` ${a.appended.map(b => esc(b.name)).join(', ')} did not fit between saved customers without making one late, so ${a.appended.length === 1 ? 'goes' : 'go'} after the last one.` : ''}</div>` : '';
   const limited = a.plan.filter(p => p.b.availableFrom);
   const limits = limited.length
     ? `<div style="margin-top:4px;"><strong>Time limits kept:</strong> ${limited.map(p => `${esc(p.b.name)} free from ${formatTime(p.b.availableFrom)}, arrive ${formatTime(p.eta)}${p.wait >= 5 ? ' (waits ' + p.wait + ' min)' : ''}`).join('; ')}.</div>` : '';
-  const later = a.amCount && a.amLeave > a.amLeaveSet
-    ? `<div style="margin-top:2px;font-size:12px;">Leaves at ${a.amLeave} instead of ${a.amLeaveSet}: the first customer is not free earlier.</div>` : '';
-  const pinned = a.plan.filter(p => pinOf(p.b));
-  const pinLine = pinned.length
-    ? `<div style="margin-top:4px;"><strong>Pinned:</strong> ${pinned.map(p => `${esc(p.b.name)} stop ${a.plan.filter(q => q.slot === p.slot).indexOf(p) + 1} (${p.slot === 'am' ? 'morning' : 'afternoon'})`).join('; ')}. The rest are planned around them.</div>` : '';
+  const pinned = a.mode === 'full' ? a.plan.filter(p => pinOf(p.b)) : [];
+  const pinLine = pinned.length ? `<div style="margin-top:4px;"><strong>Pinned:</strong> ${pinned.map(p => `${esc(p.b.name)} stop ${a.plan.indexOf(p) + 1}`).join('; ')}.</div>` : '';
   const moved = a.orderChanged
     ? `<div style="color:#B26A00;margin-top:4px;">You changed the order after this plan, so these timings may not fit it. Tap <strong>Update times for this order</strong> to redo them.</div>` : '';
+  const replaces = savedDay && a.mode !== 'fit'
+    ? `<div style="color:#B26A00;margin-top:4px;">This day already has saved times. These new ones replace them only when you tap Save Times.</div>` : '';
   box.innerHTML = `
-    <div style="font-weight:700;color:#1B5E3A;font-size:14px;margin-bottom:4px;">${a.kept ? 'Times worked out for your order' : 'Auto-planned: morning and afternoon as two routes'}</div>
-    ${moved}${amLine}${later}${pmLine}${pinLine}${limits}${late}
-    ${a.lost.length ? `<div style="color:#B26A00;margin-top:4px;">Could not find on the map: ${a.lost.map(b => esc(b.name)).join(', ')}. Kept at the end of their slot with their current time; check the address has a postal code.</div>` : ''}
+    <div style="font-weight:700;color:#1B5E3A;font-size:14px;margin-bottom:4px;">${title}</div>
+    ${replaces}${moved}${route}${later}${fit}${pinLine}${limits}
+    ${a.lost.length ? `<div style="color:#B26A00;margin-top:4px;">Could not find on the map: ${a.lost.map(b => esc(b.name)).join(', ')}. Kept at the end with their current time; check the address has a postal code.</div>` : ''}
     <div class="rs-box" id="rs-ap"></div>
-    <button onclick="replanWithSettings()" style="margin-top:8px;width:100%;padding:9px 10px;border:1px solid #1B5E3A;background:#fff;color:#1B5E3A;border-radius:6px;font-weight:700;font-size:13px;cursor:pointer;">Re-plan with these settings</button>
+    <button onclick="replanWithSettings(this)" style="margin-top:8px;width:100%;padding:9px 10px;border:1px solid #1B5E3A;background:#fff;color:#1B5E3A;border-radius:6px;font-weight:700;font-size:13px;cursor:pointer;">${savedDay && a.mode === 'fit' ? 'Re-plan the whole day with these settings' : 'Re-plan with these settings'}</button>
     <div style="font-size:11px;color:var(--grey-400);margin-top:6px;">Estimates: road times without live traffic, padded 25%, plus the minutes at each stop. Check, then Save Times.</div>`;
   box.classList.remove('hidden');
   renderRouteSettings('rs-ap');
 }
 
-function replanWithSettings() {
-  onRouteSetting('rs-ap');   // pick up a field still being typed in
-  autoPlanForDate();
+function replanWithSettings(btn) {
+  if (document.getElementById('rs-ap-leave')) onRouteSetting('rs-ap');   // pick up a field still being typed in
+  // A saved day needs a second tap: re-planning changes times customers may already have
+  if (planState(routeDatePickups).saved && !(autoPlanLast && autoPlanLast.mode !== 'fit')) return replanWholeDay(btn);
+  return autoPlanForDate({ replan: true });
+}
+let replanArmAt = 0;
+function replanWholeDay(btn) {
+  if (Date.now() - replanArmAt > 5000) {
+    replanArmAt = Date.now();
+    if (btn) btn.textContent = 'Tap again: this changes saved times';
+    toast('Tap again to re-plan the whole day');
+    return;
+  }
+  replanArmAt = 0;
+  return autoPlanForDate({ replan: true });
 }
 
 function updateRouteButton() {
@@ -3758,30 +3802,18 @@ function updateRouteButton() {
 let assignList = []; // ordered list of bookings for time assignment
 
 function openAssignTimes() {
-  // Use routeDatePickups if already loaded, otherwise try today
+  // The loaded date, otherwise today
   refreshLoadedDay();
-  if (routeDatePickups.length > 0) {
-    assignList = slotSort([...routeDatePickups]);
-  } else {
-    const bookings = getBookings();
-    const history = getHistory();
-    const completedIds = new Set(history.map(h => h.bookingId));
-    const today = localDateStr();
-
-    assignList = bookings.filter(b => {
-      if (completedIds.has(b.id)) return false;
-      if (isClosedStatus(b.status)) return false;
-      return b.date === today;
-    }).sort((a, b) => (a.time || '').localeCompare(b.time || ''));
-    assignList = slotSort(assignList);
-
-    if (assignList.length === 0) {
-      toast('Select a date and load pickups first');
-      return;
-    }
+  let stops = routeDatePickups;
+  if (!stops.length) {
+    stops = dayPickups(localDateStr());
+    if (!stops.length) { toast('Select a date and load pickups first'); return; }
   }
-
-  assignList = applyPins(assignList);
+  showDayPlan(stops);
+}
+// Shows a day as it stands: a saved plan exactly as saved, never re-ordered
+function showDayPlan(stops) {
+  assignList = dayOrder(stops);
   autoPlanLast = null;
   document.getElementById('assign-list').innerHTML = '';   // times come from the bookings, not the last visit
   renderAssignList();
@@ -3789,10 +3821,11 @@ function openAssignTimes() {
   showPage('assign');
 }
 
-/* Pins: a stop held at a place in its own route (morning or afternoon), kept on
-   this phone. A pin only counts for the date it was set on, so a rescheduled
-   customer drops out of it by themselves. */
-const PIN_KEY = 'sr_route_pins';
+/* Pins: a stop held at a stop number in the day's route, kept on this phone.
+   Pins only steer Auto Plan; they never re-order a saved plan. A pin only
+   counts for the date it was set on, so a rescheduled customer drops out of it
+   by themselves. (The old pins, per morning or afternoon, are not carried over.) */
+const PIN_KEY = 'sr_route_pins2';
 function getPins() { try { return JSON.parse(localStorage.getItem(PIN_KEY)) || {}; } catch (e) { return {}; } }
 function savePins(pins) {
   const today = localDateStr();
@@ -3803,18 +3836,14 @@ function pinOf(b) { const p = getPins()[b.id]; return p && p.date === b.date ? p
 
 // Puts pinned stops at their places and the others, in the order given, around them
 function applyPins(list) {
-  const out = [];
-  ['am', 'pm'].forEach(slot => {
-    const stops = list.filter(b => slotOf(b) === slot), seats = new Array(stops.length).fill(null);
-    stops.filter(pinOf).sort((a, b) => pinOf(a) - pinOf(b)).forEach(b => {
-      let k = Math.min(pinOf(b), stops.length) - 1;
-      while (seats[k]) k = (k + 1) % stops.length;
-      seats[k] = b;
-    });
-    const free = stops.filter(b => !pinOf(b));
-    seats.forEach(st => out.push(st || free.shift()));
+  const seats = new Array(list.length).fill(null);
+  list.filter(pinOf).sort((a, b) => pinOf(a) - pinOf(b)).forEach(b => {
+    let k = Math.min(pinOf(b), list.length) - 1;
+    while (seats[k]) k = (k + 1) % list.length;
+    seats[k] = b;
   });
-  return out;
+  const free = list.filter(b => !pinOf(b));
+  return seats.map(st => st || free.shift());
 }
 
 function togglePin(id) {
@@ -3822,7 +3851,7 @@ function togglePin(id) {
   if (!b) return;
   const pins = getPins();
   if (pinOf(b)) delete pins[id];
-  else pins[id] = { pos: assignList.filter(x => slotOf(x) === slotOf(b)).indexOf(b) + 1, date: b.date };
+  else pins[id] = { pos: assignList.indexOf(b) + 1, date: b.date };
   savePins(pins);
   renderAssignList();
 }
@@ -3843,47 +3872,56 @@ function onAssignDrop(evt) {
   const moved = byId.get(evt.item.dataset.id);
   if (pinOf(moved)) {
     const pins = getPins(), from = evt.oldIndex + 1, to = evt.newIndex + 1;
-    order.forEach(b => { if (b !== moved && slotOf(b) === slotOf(moved) && pinOf(b) === to) pins[b.id].pos = from; });
+    order.forEach(b => { if (b !== moved && pinOf(b) === to) pins[b.id].pos = from; });
     pins[moved.id].pos = to;
     savePins(pins);
   }
   assignList = applyPins(order);
+  orderDragged = true;
   if (autoPlanLast) autoPlanLast.orderChanged = true;
   // Sortable is still finishing this drag, so rebuild the list just after it
   setTimeout(() => { renderAssignList(); renderAutoPlanPanel(); }, 0);
 }
 
 let assignSortables = [];
+let orderDragged = false;
 function renderAssignList() {
   const container = document.getElementById('assign-list');
   // Times typed or planned so far stay with their customer through a re-draw
   const shown = new Map([...container.querySelectorAll('.assign-time-input')].map(el => [el.dataset.id, el.value]));
+  if (!shown.size) orderDragged = false;   // a fresh visit
   assignSortables.forEach(x => x.destroy());
   assignSortables = [];
-  const links = slotMapsLinks(assignList);
-  container.innerHTML = ['am', 'pm'].map(slot => {
-    const stops = assignList.filter(b => slotOf(b) === slot);
-    if (!stops.length) return '';
-    const cards = stops.map((b, k) => {
-      const shortAddr = b.address.replace(/\n/g, ', ').replace(/\s+/g, ' ').trim();
-      const on = !!pinOf(b), t = shown.has(b.id) ? shown.get(b.id) : (b.time || '');
-      return `<div class="assign-card${on ? ' pinned' : ''}" data-id="${esc(b.id)}">
+  const state = planState(assignList);
+  const planned = new Set(((autoPlanLast && autoPlanLast.plan) || []).map(p => p.b.id));
+  const isNew = b => state.saved && !state.inPlan(b) && !planned.has(b.id);
+  const cards = assignList.map((b, k) => {
+    const shortAddr = b.address.replace(/\n/g, ', ').replace(/\s+/g, ' ').trim();
+    const on = !!pinOf(b), fresh = isNew(b);
+    const t = shown.has(b.id) ? shown.get(b.id) : (fresh ? '' : (b.time || ''));
+    const note = fresh ? `<div class="stop-note new">${state.tooEarly(b) ? 'Needs a new time: free from ' + formatTime(b.availableFrom) : 'New: not in the saved plan yet'}</div>`
+      : (!state.saved && b.time === '12:00' && !b.availableFrom ? '<div class="stop-note">Booked 12pm to 4pm</div>' : '');
+    return `<div class="assign-card${on ? ' pinned' : ''}${fresh ? ' fresh' : ''}" data-id="${esc(b.id)}">
       <div class="assign-grip" aria-hidden="true"><svg viewBox="0 0 14 20"><circle cx="4" cy="4" r="1.6"/><circle cx="10" cy="4" r="1.6"/><circle cx="4" cy="10" r="1.6"/><circle cx="10" cy="10" r="1.6"/><circle cx="4" cy="16" r="1.6"/><circle cx="10" cy="16" r="1.6"/></svg></div>
       <div class="order-num">${k + 1}</div>
       <div class="assign-info">
         <div class="assign-name">${esc(b.name)}</div>${availTag(b)}
-        <div class="assign-address">${esc(shortAddr)}</div>
+        <div class="assign-address">${esc(shortAddr)}</div>${note}
       </div>
-      <input type="time" class="assign-time-input" id="assign-time-${assignList.indexOf(b)}" data-id="${esc(b.id)}" value="${t}" oninput="flagEarly(this)">
+      <input type="time" class="assign-time-input" id="assign-time-${k}" data-id="${esc(b.id)}" value="${t}" oninput="flagEarly(this)">
       <button type="button" class="pin-btn" onclick="togglePin('${esc(b.id)}')" aria-pressed="${on}" aria-label="${on ? 'Unpin' : 'Pin'} ${esc(b.name)} at stop ${k + 1}" title="${on ? 'Pinned at stop ' + (k + 1) + '. Tap to unpin' : 'Pin at stop ' + (k + 1)}"><svg viewBox="0 0 24 24"><path d="M12 17v5"/><path d="M9 3h6l-1 7 4 4v3H6v-3l4-4z"/></svg></button>
     </div>`;
-    }).join('');
-    return `<div class="assign-slot-head ${slot}">
-        <span>${slot === 'am' ? 'Morning' : 'Afternoon'}<em>${slot === 'am' ? '9am to 12pm' : '12pm to 4pm'} &middot; ${stops.length} stop${stops.length === 1 ? '' : 's'}</em></span>
-        ${links[slot] ? `<a id="assign-link-${slot}" href="${links[slot]}" target="_blank" rel="noopener">Route in Maps &rarr;</a>` : ''}
-      </div>
-      <div class="assign-slot-list">${cards}</div>`;
   }).join('');
+  const nNew = assignList.filter(isNew).length;
+  const banner = !state.saved ? ''
+    : autoPlanLast && autoPlanLast.mode !== 'fit'
+      ? `<div class="plan-lock warn"><strong>Re-planned, not saved yet.</strong> The saved times stay until you tap Save Times.</div>`
+      : `<div class="plan-lock"><strong>Saved plan.</strong> These times stay as they are; a cancelled customer just leaves a gap.${nNew ? ` ${nNew} new at the bottom: tap <strong>Fit in</strong> to add ${nNew === 1 ? 'it' : 'them'} without moving anyone else.` : ''}</div>`;
+  container.innerHTML = assignList.length ? `<div class="assign-slot-head day">
+        <span>Route<em>${assignList.length} stop${assignList.length === 1 ? '' : 's'}</em></span>
+        <span class="assign-maps" id="assign-maps">${mapsLinksHtml(routeMapsLinks(assignList))}</span>
+      </div>${banner}
+      <div class="assign-slot-list">${cards}</div>` : '';
   container.querySelectorAll('.assign-time-input').forEach(flagEarly);
   if (window.Sortable) container.querySelectorAll('.assign-slot-list').forEach(el => assignSortables.push(Sortable.create(el, {
     animation: 150, delay: 150, delayOnTouchOnly: true, touchStartThreshold: 5, forceFallback: true, fallbackTolerance: 3,
@@ -3892,12 +3930,19 @@ function renderAssignList() {
     scroll: true, scrollSensitivity: 70, scrollSpeed: 12, onEnd: onAssignDrop
   })));
   const n = assignList.filter(pinOf).length;
-  document.getElementById('assign-actions').innerHTML = `
+  const keep = `<button type="button" class="keep" onclick="autoPlanForDate({ keepOrder: true })">Update times for this order</button>`;
+  document.getElementById('assign-actions').innerHTML = state.saved ? `
     <div class="assign-actions">
-      <button type="button" class="plan" onclick="replanWithSettings()">${n ? 'Auto Plan around ' + n + ' pinned' : 'Auto Plan'}</button>
-      <button type="button" class="keep" onclick="autoPlanForDate({ keepOrder: true })">Update times for this order</button>
+      ${nNew && !(autoPlanLast && autoPlanLast.mode !== 'fit') ? `<button type="button" class="plan" onclick="autoPlanForDate({ fitNew: true })">Fit in ${nNew} new (keeps saved times)</button>` : ''}
+      <button type="button" class="replan" onclick="replanWholeDay(this)">Re-plan whole day</button>
     </div>
-    <div class="assign-hint">${window.Sortable ? 'Hold a card and drag it to change the order.' : 'Dragging could not load. Check your connection and reopen the app.'} Tap the pin to keep a customer at that stop number, and the clock tag to set the time they are free from; Auto Plan arranges the rest around them.${n ? ' <button type="button" onclick="clearPins()">Clear pins</button>' : ''}</div>`;
+    ${orderDragged ? `<div class="assign-actions second">${keep}</div>` : ''}
+    <div class="assign-hint">Saved times never move by themselves. ${window.Sortable ? 'Hold a card and drag it to change the order, then update the times.' : 'Dragging could not load. Check your connection and reopen the app.'}</div>` : `
+    <div class="assign-actions">
+      <button type="button" class="plan" onclick="replanWithSettings(this)">${n ? 'Auto Plan around ' + n + ' pinned' : 'Auto Plan'}</button>
+      ${keep}
+    </div>
+    <div class="assign-hint">${window.Sortable ? 'Hold a card and drag it to change the order.' : 'Dragging could not load. Check your connection and reopen the app.'} Tap the pin to keep a customer at that stop number, and the clock tag to set the time they are free from; Auto Plan arranges the rest around them.</div>`;
   scheduleTripEstimate();
 }
 
@@ -3930,41 +3975,24 @@ async function tripEstimate() {
     const lost = list.filter((b, i) => !pts[i]);
     if (!found.length) throw new Error('none of the addresses could be found on the map');
 
-    // Same trips as the two Maps links: each route from its own start to its own end
-    const am = found.filter(x => slotOf(x.b) === 'am'), pm = found.filter(x => slotOf(x.b) === 'pm');
-    const set = autoPlanSettings(), ends = routeEnds(set, am.length > 0, pm.length > 0);
+    // The same trip as the Maps links: from the start, through every stop, to the end
+    const set = autoPlanSettings(), ends = routeEnds(set);
     const at = async (p, what) => (await resolvePlace(p.key, p.other, what)).ll;
-    const amPts = am.length ? [await at(ends.amStart, 'morning start')].concat(am.map(x => x.ll), ends.amEnd ? [await at(ends.amEnd, 'morning end')] : []) : [];
-    const pmFrom = !pm.length ? null : ends.pmStart === 'lastAm' ? (am.length ? am[am.length - 1].ll : await at(ends.amStart, 'morning start')) : await at(ends.pmStart, 'afternoon start');
-    const pmPts = pm.length ? [pmFrom].concat(pm.map(x => x.ll), [await at(ends.pmEnd, 'afternoon end')]) : [];
-    const routeKm = async list => {
-      if (list.length < 2) return 0;
-      const r = await fetch('https://router.project-osrm.org/route/v1/driving/' + list.map(ll => ll[1] + ',' + ll[0]).join(';') + '?overview=false');
-      const j = await r.json();
-      if (j.code !== 'Ok' || !j.routes || !j.routes[0]) throw new Error('could not get road distances');
-      return j.routes[0].distance / 1000;
-    };
-    const amKm = await routeKm(amPts);
+    const path = [await at(ends.start, 'start')].concat(found.map(x => x.ll), ends.end ? [await at(ends.end, 'end')] : []);
+    const r = await fetch('https://router.project-osrm.org/route/v1/driving/' + path.map(ll => ll[1] + ',' + ll[0]).join(';') + '?overview=false');
+    const j = await r.json();
+    if (j.code !== 'Ok' || !j.routes || !j.routes[0]) throw new Error('could not get road distances');
     if (seq !== tripSeq) return;
-    const pmKm = await routeKm(pmPts);
-    if (seq !== tripSeq) return;
-    const km = amKm + pmKm, cost = km * TRIP_RATE_PER_KM;
-    const lbl = p => p === 'lastAm' ? 'last morning stop' : placeShort(p.key, p.other);
-    const desc = (from, count, to) => `${esc(from)} &rarr; ${count} stop${count === 1 ? '' : 's'}${to ? ' &rarr; ' + esc(to) : ''}`;
-    const split = `
-      ${am.length ? `<div style="margin-top:2px;">Morning <strong>${amKm.toFixed(1)} km</strong> <span style="font-size:12px;color:var(--grey-500);">${desc(lbl(ends.amStart), am.length, ends.amEnd ? lbl(ends.amEnd) : '')}</span></div>` : ''}
-      ${pm.length ? `<div style="margin-top:2px;">Afternoon <strong>${pmKm.toFixed(1)} km</strong> <span style="font-size:12px;color:var(--grey-500);">${desc(lbl(ends.pmStart), pm.length, lbl(ends.pmEnd))}</span></div>` : ''}
-      ${am.length && pm.length ? `<div style="margin-top:2px;">Total <strong>${km.toFixed(1)} km</strong></div>` : ''}
-      <div style="font-size:12px;margin-top:2px;">At $${TRIP_RATE_PER_KM.toFixed(2)}/km.</div>`;
-
+    const km = j.routes[0].distance / 1000, cost = km * TRIP_RATE_PER_KM;
     box.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;">
         <div style="font-weight:700;color:var(--navy);font-size:14px;">Trip estimate</div>
         <div style="font-weight:700;color:var(--navy);font-size:18px;">$${cost.toFixed(2)}</div>
       </div>
-      ${split}
+      <div style="margin-top:2px;"><strong>${km.toFixed(1)} km</strong> <span style="font-size:12px;color:var(--grey-500);">${esc(placeShort(set.start, set.startOther))} &rarr; ${found.length} stop${found.length === 1 ? '' : 's'}${ends.end ? ' &rarr; ' + esc(placeShort(set.end, set.endOther)) : ''}</span></div>
+      <div style="font-size:12px;margin-top:2px;">At $${TRIP_RATE_PER_KM.toFixed(2)}/km.</div>
       ${lost.length ? `<div style="color:#B26A00;margin-top:4px;">Not counted, not found on the map: ${lost.map(b => esc(b.name)).join(', ')}.</div>` : ''}
-      <div style="font-size:11px;color:var(--grey-400);margin-top:6px;">Road distance, changes when you reorder. Each route has its own Maps link below.</div>`;
+      <div style="font-size:11px;color:var(--grey-400);margin-top:6px;">Road distance in the order shown; it changes when you reorder.</div>`;
   } catch (err) {
     if (seq !== tripSeq) return;
     console.error('Trip estimate error:', err);
@@ -3978,7 +4006,7 @@ function saveAssignedTimes() {
   assignList.forEach((b, i) => {
     const input = document.getElementById('assign-time-' + i);
     const newTime = input ? input.value : '';
-    if (newTime) updates.push({ bookingId: b.id, time: newTime, slot: slotOf(b) });
+    if (newTime) updates.push({ bookingId: b.id, time: newTime });
   });
 
   if (updates.length === 0) {
@@ -3986,11 +4014,6 @@ function saveAssignedTimes() {
     return;
   }
 
-  // A morning stop whose planned arrival runs past 12:00 stays a morning stop.
-  // Only for a time that came from the plan: typing an afternoon time into a
-  // morning card by hand still moves that stop to the afternoon.
-  const planned = new Map(((autoPlanLast && autoPlanLast.plan) || []).map(p => [p.b.id, p]));
-  const keep = Object.assign({}, amKeep());
   const byId = new Map(updates.map(u => [u.bookingId, u]));
 
   // Update local bookings. Until the sheet shows the new time, a sync keeps
@@ -4000,10 +4023,6 @@ function saveAssignedTimes() {
   bookings.forEach(b => {
     const u = byId.get(b.id);
     if (!u) return;
-    const p = planned.get(b.id);
-    const had = keep[b.id];   // already kept as a morning stop at this very time
-    if (u.slot === 'am' && u.time >= '12:00' && ((p && p.slot === 'am' && p.eta === u.time) || (had && had.date === b.date && had.time === u.time))) keep[b.id] = { date: b.date, time: u.time };
-    else delete keep[b.id];
     const changed = b.time !== u.time;
     b.time = u.time;
     if (!SYNC_ENABLED) return;
@@ -4026,12 +4045,21 @@ function saveAssignedTimes() {
       : { action: 'assignTime', row: b.row, time: u.time });
   });
   saveBookings(bookings);
-  saveAmKeep(keep);
+  // The day's plan is now saved: from here on its times never move by themselves
+  if (assignList.length) rememberPlan(assignList[0].date, updates.map(u => ({ id: u.bookingId, time: u.time })));
 
   // The copies on screen follow, so leaving and coming back shows what was saved
   assignList.concat(routeDatePickups).forEach(b => { const u = byId.get(b.id); if (u) b.time = u.time; });
   refreshLoadedDay();
   renderPickups();
+  // Show it as the saved plan it now is
+  if (document.querySelector('.page.active') && document.querySelector('.page.active').id === 'page-assign') {
+    assignList = dayOrder(assignList.map(b => findBooking(b.id) || b).filter(b => !isClosedStatus(b.status)));
+    autoPlanLast = null;
+    document.getElementById('assign-list').innerHTML = '';
+    renderAssignList();
+    renderAutoPlanPanel();
+  }
 
   if (!SYNC_ENABLED) { toast(updates.length + ' times saved'); return; }
   if (!writes.length) { toast(updates.length + ' times saved'); return; }
@@ -9141,6 +9169,13 @@ function rescheduleBooking(bookingId) {
   document.getElementById('rs-date').value = booking.date;
   document.getElementById('rs-time').value = booking.time || '';
   document.getElementById('reschedule-modal').classList.remove('hidden');
+}
+
+function onRsDateChange() {
+  const b = findBooking(rescheduleId);
+  if (!b) return;
+  const t = document.getElementById('rs-time');
+  if (document.getElementById('rs-date').value !== b.date && t.value === b.time) t.value = slotForNewDay(b.time);
 }
 
 function closeReschedule() {
