@@ -4932,6 +4932,24 @@ function markViewedPaid() {
   document.getElementById('vc-paynow-qr').classList.add('hidden');
 }
 
+/* ── Riiana note on the payment message ─────────────────────
+   10 Dec 2026: Hambali is helping his friend Yana's tudung business, Riiana.
+   After a home collection, the payment message gets one short P.S. about it.
+   Home customers only (never Institution / B2B), and once per phone number on
+   this device, so nobody sees it twice. To stop it, set RIIANA_NOTE_ON = false. */
+const RIIANA_NOTE_ON = true;
+const RIIANA_NOTE = "\n\nP.S. If you're looking for a new tudung, my friend Yana designs and illustrates her own at Riiana, a small home business. Do take a look: riiana.com \u{1F90D}";
+function riianaNote(phone, isInstitution) {
+  if (!RIIANA_NOTE_ON || isInstitution || !phone) return '';
+  let sent = [];
+  try { sent = JSON.parse(safeStore.getItem('sr_riiana_sent') || '[]'); } catch (e) { sent = []; }
+  if (!Array.isArray(sent)) sent = [];
+  if (sent.includes(phone)) return '';
+  sent.push(phone);
+  try { safeStore.setItem('sr_riiana_sent', JSON.stringify(sent)); } catch (e) {}
+  return RIIANA_NOTE;
+}
+
 function sendCompletedPaymentMsg() {
   if (!viewedBooking) return;
 
@@ -4946,6 +4964,7 @@ function sendCompletedPaymentMsg() {
     waMsg = `Salam ${viewedBooking.name}, here is your invoice.\n\nTotal amount: *$${total.toFixed(2)}* (Cash).\n\nJazakAllahu khairan!`;
   }
 
+  waMsg += riianaNote(phone, viewedBooking.customerType === 'Institution' || !!viewedBooking.certNum);
   if (phone) {
     window.open(`https://wa.me/${phone}?text=${encodeURIComponent(waMsg)}`, '_blank');
     toast('Payment message sent');
@@ -5495,6 +5514,7 @@ function sendPaymentMessage() {
   }
 
   const phone = cleanPhone(currentPickup.phone);
+  waMsg += riianaNote(phone, (getToggle('toggle-collect-type') || currentPickup.customerType) === 'Institution');
   if (phone) {
     window.open(`https://wa.me/${phone}?text=${encodeURIComponent(waMsg)}`, '_blank');
     toast('Payment message sent');
